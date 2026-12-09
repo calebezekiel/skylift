@@ -55,6 +55,7 @@ public:
     std::atomic<int>   snareHits { 0 };      // increments on every snare-roll hit (for tests and visuals)
     std::atomic<int>   repeatStage { 0 };    // current beat-repeat step, 0 = not repeating
     std::atomic<bool>  finalPhraseOn { false }; // true while the final normal-speed phrase plays
+    std::atomic<int>   songRoot { -1 };      // root note heard in the last build (0 = C .. 11 = B), -1 = not sure
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -102,6 +103,16 @@ private:
     bool impactActive = false;
     double impactT = 0.0, impactPhase = 0.0, risePhase = 0.0, risePhase2 = 0.0;
     double impactEnd = 0.0;
+    // Song root detection: the dry input is low-passed, decimated, and run through one Goertzel
+    // filter per note from E1 to B4 while a build plays; the impact boom is tuned to the winner.
+    static constexpr int kKeyLo = 28, kKeyBins = 44; // MIDI 28 (E1) .. 71 (B4)
+    float keyLp1 = 0.f, keyLp2 = 0.f, keyLpA = 0.1f;
+    float keyCoef[kKeyBins] {}, keyS1[kKeyBins] {}, keyS2[kKeyBins] {};
+    double keyEnergy[12] {};
+    int keyDecim = 8, keyDecCount = 0, keyWin = 4096, keyCount = 0;
+    float impF0 = 0.f, impF1 = 0.f; // boom sweep of the impact now playing (tuned)
+    void resetKeyDetect();
+    int detectRoot() const;
     float crashLp[2] = { 0.f, 0.f }, crashA = 0.3f;
     juce::Reverb impactVerb;
 

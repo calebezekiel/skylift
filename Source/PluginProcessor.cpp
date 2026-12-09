@@ -254,6 +254,20 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     impactVerb.reset();
     crashA = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 2500.0 / sr));
 
+    // Song root detection (see the header): decimate to about 6 kHz, 0.75 s Goertzel windows
+    keyDecim = juce::jmax (1, (int) std::lround (sr / 6000.0));
+    {
+        const double fsd = sr / keyDecim;
+        keyLpA = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 600.0 / sr));
+        keyWin = (int) std::lround (0.75 * fsd);
+        for (int k = 0; k < kKeyBins; ++k)
+        {
+            const double f = 440.0 * std::pow (2.0, (kKeyLo + k - 69) / 12.0);
+            keyCoef[k] = (float) (2.0 * std::cos (juce::MathConstants<double>::twoPi * f / fsd));
+        }
+    }
+    resetKeyDetect();
+
     snT = 10.0; snPhase = 0.0; snAcc = 0.0; snVel = 0.f; snWasOn = false;
     finalPhrase = false;
     autoDropGap = false;
@@ -326,9 +340,44 @@ void SkyliftProcessor::resetLimiter()
 }
 
 // Silence the dry signal for gapSamples, then fire the impact (immediately if gapSamples is 0)
+void SkyliftProcessor::resetKeyDetect()
+{
+    keyLp1 = keyLp2 = 0.f;
+    keyDecCount = keyCount = 0;
+    for (int k = 0; k < kKeyBins; ++k) keyS1[k] = keyS2[k] = 0.f;
+    for (auto& e : keyEnergy) e = 0.0;
+}
+
+// The pitch class with the most bass energy, if it clearly stands out; -1 if unsure.
+int SkyliftProcessor::detectRoot() const
+{
+    double total = 0.0, best = 0.0;
+    int root = -1;
+    for (int i = 0; i < 12; ++i)
+    {
+        total += keyEnergy[i];
+        if (keyEnergy[i] > best) { best = keyEnergy[i]; root = i; }
+    }
+    return (total > 1.0e-6 && best > 0.15 * total) ? root : -1;
+}
+
 void SkyliftProcessor::fireImpact()
 {
     const auto& im = kImpact[impactIdx];
+    // Tune the boom so its sweep ends on the song's root note (the nearest one from 0.8x to 1.6x
+    // the usual end pitch, so it never gets too low to hear). Unsure: keep the usual pitch.
+    const int root = detectRoot();
+    songRoot.store (root);
+    resetKeyDetect();
+    double ratio = 1.0;
+    if (root >= 0 && im.f1 > 0.f)
+    {
+        const double m1 = 69.0 + 12.0 * std::log2 (im.f1 / 440.0);
+        double m = std::ceil ((m1 + 12.0 * std::log2 (0.8) - root) / 12.0) * 12.0 + root;
+        ratio = 440.0 * std::pow (2.0, (m - 69.0) / 12.0) / im.f1;
+    }
+    impF1 = (float) (im.f1 * ratio);
+    impF0 = (float) (im.f0 * ratio);
     impactActive = true;
     impactT = 0.0;
     impactPhase = 0.0;
@@ -455,7 +504,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         if (! autoActive && ! startPending && ! dropPending)
         {
             if (snapUnit > 0.0) startPending = true;
-            else { autoActive = true; autoFrac = 0.0; dropLatched = false; }
+            else { autoActive = true; autoFrac = 0.0; dropLatched = false; resetKeyDetect(); }
         }
     }
 
@@ -541,6 +590,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             autoActive = true;
             autoFrac = 0.0;
             dropLatched = false;
+            resetKeyDetect();
         }
 
         if (dropPending)
@@ -639,6 +689,35 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             continue;
         }
         wasIdle = false;
+
+        // ---- listen for the song's root note while a build plays (dry input, bass range) ----
+        if (autoActive || b > 1.0e-6f)
+        {
+            const float mono = numCh > 1 ? 0.5f * (in[0] + in[1]) : in[0];
+            keyLp1 += keyLpA * (mono - keyLp1);
+            keyLp2 += keyLpA * (keyLp1 - keyLp2);
+            if (++keyDecCount >= keyDecim)
+            {
+                keyDecCount = 0;
+                for (int k = 0; k < kKeyBins; ++k)
+                {
+                    const float s0 = keyLp2 + keyCoef[k] * keyS1[k] - keyS2[k];
+                    keyS2[k] = keyS1[k];
+                    keyS1[k] = s0;
+                }
+                if (++keyCount >= keyWin)
+                {
+                    for (int k = 0; k < kKeyBins; ++k)
+                    {
+                        const double pw = (double) keyS1[k] * keyS1[k] + (double) keyS2[k] * keyS2[k]
+                                          - (double) keyCoef[k] * keyS1[k] * keyS2[k];
+                        keyEnergy[(kKeyLo + k) % 12] += pw;
+                        keyS1[k] = keyS2[k] = 0.f;
+                    }
+                    keyCount = 0;
+                }
+            }
+        }
 
         // ---- beat repeat, locked to the grid ----
         // Steps follow the build's time position (not the curve), so the repeat starts on the
@@ -930,7 +1009,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             for (int c = 0; c < numCh; ++c) out[c] *= duck;
 
             // boom: falling sine, saturated (adds harmonics that small speakers can play)
-            const float f = im.f1 + (im.f0 - im.f1) * std::exp (-t * im.fRate);
+            const float f = impF1 + (impF0 - impF1) * std::exp (-t * im.fRate);
             impactPhase += twoPi * (double) f / sr;
             if (impactPhase > twoPi) impactPhase -= twoPi;
             const float env = std::exp (-t * im.envRate);

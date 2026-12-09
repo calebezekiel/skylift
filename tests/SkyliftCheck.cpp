@@ -21,6 +21,7 @@ namespace
     constexpr int kBlock = 512;
     const double kSpb = 60.0 / kBpm * kRate; // samples per beat
     float gInputGain = 0.5f;               // test-loop level: 0.5 = a mix at about -7 dBFS
+    double gLoopShift = 0.0;               // semitones: transposes the test loop's bass and chord (0 = A minor)
 
     struct TestHead : juce::AudioPlayHead
     {
@@ -56,8 +57,11 @@ namespace
             if (beat % 2 == 1)
                 v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-inBeat * 25.0) * 0.25f;
             v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-tHalf * 60.0) * 0.08f;
-            for (double f : { 55.0, 220.0, 261.6, 329.6 })
-                v += (float) std::sin (juce::MathConstants<double>::twoPi * f * t) * (f < 100.0 ? 0.12f : 0.05f);
+            for (double f0 : { 55.0, 220.0, 261.6, 329.6 })
+            {
+                const double f = f0 * std::pow (2.0, gLoopShift / 12.0);
+                v += (float) std::sin (juce::MathConstants<double>::twoPi * f * t) * (f0 < 100.0 ? 0.12f : 0.05f);
+            }
 
             v *= gInputGain;
             buf.setSample (0, s, v);
@@ -265,6 +269,47 @@ namespace
     // Idle on a loud master: with nothing pressed, the output must be the input, bit for bit,
     // delayed only by the latency the plugin reports to the host. Also measures idle CPU.
     // Then it runs a build and checks that once the drop has rung out, it is bit-exact again.
+    // Song key: the same loop in five keys; the plugin must find each root and tune the impact to it.
+    Result checkKeys()
+    {
+        Result res;
+        static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        for (int shift : { 0, 3, -4, 5, -2 })
+        {
+            gLoopShift = shift;
+            const int want = ((9 + shift) % 12 + 12) % 12;
+            SkyliftProcessor proc;
+            TestHead head;
+            proc.setPlayHead (&head);
+            proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+            proc.prepareToPlay (kRate, kBlock);
+            const int total = (int) (24.0 * kSpb); // press in bar 1, 4-bar build in bars 2-5, drop at beat 20
+            juce::AudioBuffer<float> buf (2, kBlock);
+            juce::MidiBuffer midi;
+            bool pressed = false;
+            for (int pos = 0; pos < total; pos += kBlock)
+            {
+                const int n = std::min (kBlock, total - pos);
+                buf.setSize (2, n, false, false, true);
+                makeLoop (buf, pos);
+                head.ppq = pos / kSpb;
+                if (! pressed && head.ppq >= 2.0)
+                {
+                    auto* a = proc.apvts.getParameter ("autoStart");
+                    a->setValueNotifyingHost (1.f);
+                    pressed = true;
+                }
+                proc.processBlock (buf, midi);
+            }
+            proc.setPlayHead (nullptr);
+            const int got = proc.songRoot.load();
+            res.notes << names[want] << " -> " << (got >= 0 ? names[got] : "unsure") << "; ";
+            if (got != want) res.fail ("song in " + juce::String (names[want]) + " detected as " + (got >= 0 ? names[got] : "unsure"));
+        }
+        gLoopShift = 0.0;
+        return res;
+    }
+
     Result checkTransparency()
     {
         Result res;
@@ -373,6 +418,13 @@ int main (int argc, char** argv)
         std::printf ("\n%s\n", line.toRawUTF8());
         report << "\n" << line << "\n";
         if (! t.ok) ++failures;
+    }
+    {
+        auto k = checkKeys();
+        const auto line = juce::String ("SONG KEY (impact tuning)          ") + (k.ok ? "OK    " : "FAIL  ") + k.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! k.ok) ++failures;
     }
     report << "\n" << (failures == 0 ? "ALL PRESETS PASSED" : juce::String (failures) + " PRESET(S) FAILED") << "\n";
     outDir.getChildFile ("report.txt").replaceWithText (report);
