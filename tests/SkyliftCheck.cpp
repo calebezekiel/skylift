@@ -168,6 +168,8 @@ namespace
         const double blockBeats = kBlock / kSpb + 1.0e-6;
 
         if (bad) res.fail ("NaN/inf in output");
+        if (gInputGain > 0.8f && -juce::Decibels::gainToDecibels (minGain) > 6.0f)
+            res.fail ("limiter takes off " + juce::String (-juce::Decibels::gainToDecibels (minGain), 1) + " dB (max 6)");
         if (peak > SkyliftProcessor::kCeiling + 1.0e-5f)
             res.fail ("output peaked at " + juce::String (juce::Decibels::gainToDecibels (peak), 2) + " dBFS (ceiling -0.3)");
 

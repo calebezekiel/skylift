@@ -472,7 +472,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     float b = lastBuild;
     float filtAmt = 0.f, riserGain = 0.f, sweepFreq = 300.f;
-    float revWet = 0.f, echoWet = 0.f, echoFb = 0.3f, width = 1.f;
+    float revWet = 0.f, echoWet = 0.f, echoFb = 0.3f, width = 1.f, spaceDuck = 1.f;
     float blkMinG = 1.f;
     snNoiseF.setType (snType == 3 ? juce::dsp::StateVariableTPTFilterType::bandpass
                                   : juce::dsp::StateVariableTPTFilterType::highpass);
@@ -757,8 +757,10 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
             // Space grows with the build: more reverb / echo, narrower stereo
             const float sp = spaceAmt * std::pow (bs, 1.5f);
-            revWet  = (spType == 1 || spType == 4 || spType == 5) ? sp * (spType == 5 ? 1.0f : 0.8f) : 0.f;
-            echoWet = (spType == 2 || spType == 5) ? sp * 0.7f : 0.f;
+            revWet  = (spType == 1 || spType == 4 || spType == 5) ? sp * (spType == 5 ? 0.6f : 0.7f) : 0.f;
+            echoWet = (spType == 2 || spType == 5) ? sp * (spType == 5 ? 0.45f : 0.6f) : 0.f;
+            // the music steps back as the wash grows, so the space replaces level instead of adding it
+            spaceDuck = 1.f - 0.35f * juce::jmin (1.f, revWet + echoWet);
             echoFb  = 0.30f + 0.35f * bs;
             width   = (spType == 3 || spType == 4) ? 1.f - 0.9f * spaceAmt * bs : 1.f;
         }
@@ -796,6 +798,9 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         // ---- space: ping-pong echo, reverb, stereo narrowing ----
         if (spType > 0)
         {
+            const float pre[kMaxCh] = { out[0], numCh > 1 ? out[1] : out[0] }; // what feeds the echo and reverb
+            for (int c = 0; c < numCh; ++c)
+                out[c] *= spaceDuck;
             if (spType == 2 || spType == 5)
             {
                 // dotted-8th ping-pong echo, darkened in the feedback path
@@ -810,19 +815,19 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 }
                 if (numCh > 1)
                 {
-                    const float mono = 0.5f * (out[0] + out[1]);
+                    const float mono = 0.5f * (pre[0] + pre[1]);
                     echo[0][(size_t) echoPos] = mono + echoFb * rdv[1];
                     echo[1][(size_t) echoPos] = echoFb * rdv[0];
                 }
                 else
-                    echo[0][(size_t) echoPos] = out[0] + echoFb * rdv[0];
+                    echo[0][(size_t) echoPos] = pre[0] + echoFb * rdv[0];
                 echoPos = (echoPos + 1) % echoSize;
                 for (int c = 0; c < numCh; ++c)
                     out[c] += rdv[c] * echoWet;
             }
             if (spType == 1 || spType == 4 || spType == 5)
             {
-                float rl = out[0], rr = numCh > 1 ? out[1] : out[0];
+                float rl = pre[0], rr = pre[1];
                 if (numCh > 1) reverb.processStereo (&rl, &rr, 1);
                 else           reverb.processMono (&rl, 1);
                 out[0] += rl * revWet;
@@ -858,9 +863,10 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             if (impactPhase > twoPi) impactPhase -= twoPi;
             const float env = std::exp (-t * im.envRate);
             const float nenv = std::exp (-t * im.noiseRate);
-            const float boom = std::sin ((float) impactPhase) * env * impactAmt * im.boom;
+            constexpr float kImpactLevel = 0.8f; // about -2 dB: leaves headroom on a loud master
+            const float boom = std::sin ((float) impactPhase) * env * impactAmt * im.boom * kImpactLevel;
             for (int c = 0; c < numCh; ++c)
-                out[c] += boom + (rng.nextFloat() * 2.f - 1.f) * nenv * impactAmt * im.noise;
+                out[c] += boom + (rng.nextFloat() * 2.f - 1.f) * nenv * impactAmt * im.noise * kImpactLevel;
             impactT += 1.0 / sr;
             if (env < 0.001f && (im.noise <= 0.f || nenv < 0.001f))
                 impactActive = false;
