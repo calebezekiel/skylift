@@ -1,6 +1,6 @@
 // Headless check for Skylift, run on GitHub (see the "check" job in .github/workflows/build.yml).
 //
-// For every preset it plays a test drum loop at 128 BPM through the plugin, presses AUTO BUILD
+// For every preset it plays a test drum loop at 128 BPM through the plugin, presses LIFT
 // in the first bar, and checks that:
 //   - the build starts on the next bar line and drops by itself exactly where it ends
 //   - the beat repeat starts on the first beat of the build (presets that use one)
@@ -98,7 +98,7 @@ namespace
         const auto& pr = kPresets[index];
         const int bars = kBarsFor[pr.bars];
         if (bars < 4 || bars > 16) res.fail ("length " + juce::String (bars) + " bars is outside 4-16");
-        const double startPpq = 4.0;                          // AUTO BUILD pressed in bar 1, starts at bar 2
+        const double startPpq = 4.0;                          // LIFT pressed in bar 1, starts at bar 2
         const double dropPpq = startPpq + bars * 4.0;         // where the build ends
         const double endPpq = stopAtFraction <= 1.0 ? startPpq + bars * 4.0 * stopAtFraction : dropPpq + 8.0;
         const int total = (int) std::ceil (endPpq * kSpb);
@@ -115,6 +115,13 @@ namespace
         double cpuSeconds = 0.0;
         bool bad = false;
         std::vector<double> snareTimes;
+        static const double firstSlice[9] = { 0, 1.0, 2.0 / 3.0, 0.5, 0.25, 0.125, 0.25, 1.0, 2.0 };
+        const bool hasRepeat = pr.rep != 0 && pr.rAmt > 0.f && pr.impact != 0;
+        const double finalBeats = std::max (1.0, firstSlice[pr.rep]);
+        const double finalStart = dropPpq - finalBeats;
+        double firstFinal = -1.0, dryEnergy = 0.0, lateEnergy = 0.0;
+        long dryN = 0, lateN = 0;
+        int stageLate = 0;
 
         for (int pos = 0; pos < total; pos += kBlock)
         {
@@ -131,6 +138,9 @@ namespace
             const bool inBuild = head.ppq >= startPpq && head.ppq < dropPpq;
             if (head.ppq < startPpq)
                 dryPeak = std::max (dryPeak, buf.getMagnitude (0, n));
+            if (head.ppq < startPpq)
+                for (int s = 0; s < n; ++s) { dryEnergy += buf.getSample (0, s) * buf.getSample (0, s); ++dryN; }
+            const bool lateWindow = head.ppq >= startPpq + 0.75 * (dropPpq - startPpq) && (pos + n) / kSpb <= finalStart;
             const auto t0 = juce::Time::getHighResolutionTicks();
             proc->processBlock (buf, midi);
             cpuSeconds += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
@@ -153,6 +163,12 @@ namespace
                     capture->copyFrom (c, pos, buf, c, 0, n);
 
             if (firstStage < 0 && proc->repeatStage.load() > 0) firstStage = blkEnd;
+            if (firstFinal < 0 && proc->finalPhraseOn.load()) firstFinal = head.ppq;
+            if (lateWindow)
+            {
+                for (int s = 0; s < n; ++s) { lateEnergy += buf.getSample (0, s) * buf.getSample (0, s); ++lateN; }
+                stageLate = proc->repeatStage.load();
+            }
             const int sh = proc->snareHits.load();
             if (sh != snares0)
             {
@@ -187,11 +203,23 @@ namespace
         // beat repeat: the first loop starts one slice into the build (it has to hear the phrase first)
         if (pr.rep != 0 && pr.rep != 6 && pr.rAmt > 0.f)
         {
-            static const double firstSlice[9] = { 0, 1.0, 2.0 / 3.0, 0.5, 0.25, 0.125, 0.25, 1.0, 2.0 };
             const double expect = startPpq + firstSlice[pr.rep];
             if (firstStage < 0) res.fail ("repeat never started");
             else if (firstStage > expect + 2.0 * blockBeats)
                 res.fail ("repeat started late at beat " + juce::String (firstStage, 2) + " (expected " + juce::String (expect, 2) + ")");
+        }
+
+        // beat repeat keeps going to the end, then the grabbed phrase plays once at normal speed,
+        // starting one phrase before the drop; and the last quarter stays audible
+        if (hasRepeat && stopAtFraction > 1.0)
+        {
+            if (stageLate <= 0) res.fail ("repeat stopped before the end of the build");
+            if (firstFinal < 0) res.fail ("no final phrase");
+            else if (! (firstFinal <= finalStart + 1.0e-6 && finalStart < firstFinal + blockBeats))
+                res.fail ("final phrase at beat " + juce::String (firstFinal, 3) + ", expected " + juce::String (finalStart));
+            const double rel = 10.0 * std::log10 ((lateEnergy / juce::jmax (1L, lateN) + 1.0e-12) / (dryEnergy / juce::jmax (1L, dryN) + 1.0e-12));
+            if (rel < -12.0) res.fail ("last quarter of the build is " + juce::String (rel, 1) + " dB below the dry track");
+            res.notes << "late level " << juce::String (rel, 1) << " dB vs dry, final phrase from bar " << juce::String (firstFinal / 4.0 + 1.0, 2) << "; ";
         }
 
         if (pr.snare != 0 && pr.snAmt > 0.f)

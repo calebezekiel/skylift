@@ -34,7 +34,7 @@ private:
     PortalView portal;
     juce::Slider build, filter, repeat, riser, impact, snare, space;
     juce::ComboBox presetBox, barsBox, curveBox, snapBox, fBox, rBox, sBox, iBox, snBox, spBox;
-    juce::TextButton startBtn { "AUTO BUILD" }, dropBtn { "DROP" };
+    juce::TextButton startBtn { "LIFT" }, dropBtn { "DROP" };
 
     std::unique_ptr<SA> buildA, filterA, repeatA, riserA, impactA, snareA, spaceA;
     std::unique_ptr<CA> presetA, barsA, curveA, snapA, fA, rA, sA, iA, snA, spA;

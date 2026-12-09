@@ -54,6 +54,7 @@ public:
     std::atomic<bool>  autoDriving { false }; // true while Auto Build (or its drop cut) sets the build level
     std::atomic<int>   snareHits { 0 };      // increments on every snare-roll hit (for tests and visuals)
     std::atomic<int>   repeatStage { 0 };    // current beat-repeat step, 0 = not repeating
+    std::atomic<bool>  finalPhraseOn { false }; // true while the final normal-speed phrase plays
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -78,6 +79,8 @@ private:
     int sliceLen = 0, stage = 0, lastRepeatMode = -1;
     double stutPos = 0.0; // read position in the loop slice (fractional, so the loop can pitch up)
     int captureLen = 0; // length of the phrase grabbed when the repeats started
+    bool finalPhrase = false; // the last phrase of the build: the grabbed phrase at normal speed
+    juce::dsp::StateVariableTPTFilter<float> punchHp; // for the part of the repeat that skips the filter
 
     bool autoDropGap = false; // the drop cut that Auto Build fired is in progress (meter shows 100%)
 

@@ -1,6 +1,6 @@
 # Skylift: notes for Claude Code
 
-Skylift is a JUCE 8 audio plugin (EDM build-up effect: filter rise, beat repeat, swoosh, impact, Auto Build and Drop, 60 presets, 14 color schemes). Formats: VST3 + AU on Mac, VST3 on Windows. It is never built locally by the owner; the Mac does not have Xcode. Installers are built on GitHub's machines by `.github/workflows/build.yml`.
+Skylift is a JUCE 8 audio plugin (EDM build-up effect: filter rise, beat repeat, swoosh, impact, Lift (auto build) and Drop, 60 presets, 14 color schemes). Formats: VST3 + AU on Mac, VST3 on Windows. It is never built locally by the owner; the Mac does not have Xcode. Installers are built on GitHub's machines by `.github/workflows/build.yml`.
 
 ## What to do when asked to "build" or "ship" it
 
@@ -17,9 +17,13 @@ Skylift is a JUCE 8 audio plugin (EDM build-up effect: filter rise, beat repeat,
 
 The Mac package is unsigned: tell the user to right-click it and choose Open.
 
+## Pushing from this Mac (no git here)
+
+This Mac has no Command Line Tools, so `git` does not work. Use the official `gh` release zip (verify its sha256), log in once with `gh auth login -w` (the login is kept in the keychain), then push with `GH=/path/to/gh tools/push-via-api.sh calebezekiel/skylift "message"`. The repo is private `calebezekiel/skylift`.
+
 ## Layout
 
-- `Source/PluginProcessor.*`: parameters, DSP, host-beat-grid timing, quantized Auto Build and Drop.
+- `Source/PluginProcessor.*`: parameters, DSP, host-beat-grid timing, quantized Lift (auto build) and Drop.
 - `Source/PluginEditor.*`: the interface (960x810 design, scales by width), logo, color menu, window-size menu.
 - `Source/PortalView.h`: the sparkle field. `Source/SkyliftLookAndFeel.h`: knobs, buttons, dropdowns.
 - `Source/Themes.h`: 14 color schemes (generated data). `Source/Presets.h`: the 60 presets.
