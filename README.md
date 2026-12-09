@@ -54,7 +54,7 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 ## Controls
 
 - **BUILD**: the macro ring. 0 = clean, 1 = full build.
-- **AUTO BUILD**: runs BUILD from 0 to 1 over the Length you choose (1-64 bars). It holds at the top until you hit DROP.
+- **AUTO BUILD**: runs BUILD from 0 to 1 over the Length you choose (1-64 bars). When it reaches the top it drops by itself: a 1/16-note cut, then the impact on the bar line where the build ends. Hit DROP to drop early.
 - **DROP**: ends the build, short silence, then the impact.
 - **Filter Rise / Beat Repeat / Swoosh / Impact**: how much of each part you hear.
 - **Curve**: how the build speeds up.

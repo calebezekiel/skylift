@@ -432,6 +432,18 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         {
             autoFrac = juce::jmin (1.0, autoFrac + autoInc);
             b = (float) autoFrac;
+
+            // AUTO DROP: when the build is a 1/16 note from its end, cut the sound and fire the
+            // impact exactly where the build finishes (on the grid line when Snap is on).
+            const double remBeats = (1.0 - autoFrac) * bars * barBeats;
+            if (remBeats <= 0.25 + 1.0e-9)
+            {
+                dropPending = false;
+                const int gap = juce::jmax (0, (int) std::lround (remBeats * spb));
+                startDrop (iType, iType == 0 ? 0 : gap);
+                if (iType == 0)
+                    gapRemaining = gap; // keep the cut even with the impact switched off
+            }
         }
         else
         {
