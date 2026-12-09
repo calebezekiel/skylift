@@ -269,44 +269,100 @@ namespace
     // Idle on a loud master: with nothing pressed, the output must be the input, bit for bit,
     // delayed only by the latency the plugin reports to the host. Also measures idle CPU.
     // Then it runs a build and checks that once the drop has rung out, it is bit-exact again.
-    // Song key: the same loop in five keys; the plugin must find each root and tune the impact to it.
+    // Song key: the test loop in all 12 keys, through every impact type. After the drop the input goes
+    // silent so only the impact sounds; the plugin must find the root, and the boom's measured pitch
+    // must sit on that note (within 15 cents).
     Result checkKeys()
     {
         Result res;
-        static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-        for (int shift : { 0, 3, -4, 5, -2 })
+        static const char* names[12] = { "C", "C#/Db", "D", "D#/Eb", "E", "F", "F#/Gb", "G", "G#/Ab", "A", "A#/Bb", "B" };
+        static const char* impNames[6] = { "", "Sub boom", "Boom + crash", "Crash", "Punch", "Deep drop" };
+        static const double impF1[6]   = { 0, 45.0, 45.0, 55.0, 50.0, 30.0 };  // usual end pitch of each boom
+        static const double impRate[6] = { 1, 10.0, 10.0, 12.0, 28.0, 4.0 };   // how fast each sweep settles
+        const double dropPpq = 4.0 + 16.0;                                      // 4-bar build from beat 4
+        const int dropSample = (int) std::lround (dropPpq * kSpb);
+        const double winLen = 0.4;
+        int passed = 0, cases = 0;
+
+        for (int imp = 1; imp <= 5; ++imp)
         {
-            gLoopShift = shift;
-            const int want = ((9 + shift) % 12 + 12) % 12;
-            SkyliftProcessor proc;
-            TestHead head;
-            proc.setPlayHead (&head);
-            proc.setPlayConfigDetails (2, 2, kRate, kBlock);
-            proc.prepareToPlay (kRate, kBlock);
-            const int total = (int) (24.0 * kSpb); // press in bar 1, 4-bar build in bars 2-5, drop at beat 20
-            juce::AudioBuffer<float> buf (2, kBlock);
-            juce::MidiBuffer midi;
-            bool pressed = false;
-            for (int pos = 0; pos < total; pos += kBlock)
+            double worst = 0.0;
+            const double t0 = std::max (0.3, 6.0 / impRate[imp]);          // after the sweep has settled
+            const int a = dropSample + (int) (t0 * kRate), len = (int) (winLen * kRate);
+            const int total = a + len + kBlock;
+
+            for (int key = 0; key < 12; ++key)
             {
-                const int n = std::min (kBlock, total - pos);
-                buf.setSize (2, n, false, false, true);
-                makeLoop (buf, pos);
-                head.ppq = pos / kSpb;
-                if (! pressed && head.ppq >= 2.0)
+                ++cases;
+                gLoopShift = (double) (((key - 9 + 6) % 12 + 12) % 12 - 6); // the loop is in A; move it to this key
+                SkyliftProcessor proc;
+                TestHead head;
+                proc.setPlayHead (&head);
+                proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+                proc.prepareToPlay (kRate, kBlock);
+                auto* it = proc.apvts.getParameter ("iType");
+                it->setValueNotifyingHost (it->convertTo0to1 ((float) imp));
+
+                std::vector<float> outMono ((size_t) total, 0.f);
+                juce::AudioBuffer<float> buf (2, kBlock);
+                juce::MidiBuffer midi;
+                bool pressed = false;
+                for (int pos = 0; pos < total; pos += kBlock)
                 {
-                    auto* a = proc.apvts.getParameter ("autoStart");
-                    a->setValueNotifyingHost (1.f);
-                    pressed = true;
+                    const int n = std::min (kBlock, total - pos);
+                    buf.setSize (2, n, false, false, true);
+                    makeLoop (buf, pos);
+                    for (int s = 0; s < n; ++s)
+                        if (pos + s >= dropSample) // the song goes silent at the drop: only the impact sounds
+                            for (int c = 0; c < 2; ++c) buf.setSample (c, s, 0.f);
+                    head.ppq = pos / kSpb;
+                    if (! pressed && head.ppq >= 2.0)
+                    {
+                        auto* p = proc.apvts.getParameter ("autoStart");
+                        p->setValueNotifyingHost (1.f);
+                        pressed = true;
+                    }
+                    proc.processBlock (buf, midi);
+                    for (int s = 0; s < n; ++s)
+                        outMono[(size_t) (pos + s)] = 0.5f * (buf.getSample (0, s) + buf.getSample (1, s));
                 }
-                proc.processBlock (buf, midi);
+                proc.setPlayHead (nullptr);
+
+                // where the boom should end: the song's root, nearest from 0.8x to 1.6x its usual pitch
+                const double m1 = 69.0 + 12.0 * std::log2 (impF1[imp] / 440.0);
+                const double m = std::ceil ((m1 + 12.0 * std::log2 (0.8) - key) / 12.0) * 12.0 + key;
+                const double fe = 440.0 * std::pow (2.0, (m - 69.0) / 12.0);
+
+                // measured pitch: Hann-windowed scan from -60 to +60 cents around that note, 1-cent steps
+                double bestP = -1.0, bestC = 0.0;
+                for (int cents = -60; cents <= 60; ++cents)
+                {
+                    const double f = fe * std::pow (2.0, cents / 1200.0);
+                    double re = 0.0, im = 0.0;
+                    for (int i = 0; i < len; ++i)
+                    {
+                        const double w = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / (len - 1));
+                        const double ph = juce::MathConstants<double>::twoPi * f * i / kRate;
+                        const double v = w * outMono[(size_t) (a + i)];
+                        re += v * std::cos (ph);
+                        im -= v * std::sin (ph);
+                    }
+                    const double pw = re * re + im * im;
+                    if (pw > bestP) { bestP = pw; bestC = cents; }
+                }
+
+                const int got = proc.songRoot.load();
+                const bool ok = got == key && std::abs (bestC) <= 15.0;
+                worst = std::max (worst, std::abs (bestC));
+                if (ok) ++passed;
+                else res.fail (juce::String (impNames[imp]) + " in " + names[key] + ": heard "
+                               + (got >= 0 ? names[got] : "unsure") + ", boom " + juce::String (fe, 1) + " Hz "
+                               + (bestC >= 0 ? "+" : "") + juce::String ((int) bestC) + " cents");
             }
-            proc.setPlayHead (nullptr);
-            const int got = proc.songRoot.load();
-            res.notes << names[want] << " -> " << (got >= 0 ? names[got] : "unsure") << "; ";
-            if (got != want) res.fail ("song in " + juce::String (names[want]) + " detected as " + (got >= 0 ? names[got] : "unsure"));
+            res.notes << impNames[imp] << " worst " << juce::String ((int) worst) << " cents; ";
         }
         gLoopShift = 0.0;
+        res.notes << passed << "/" << cases << " in tune (all 12 keys x 5 impact types)";
         return res;
     }
 
@@ -421,7 +477,7 @@ int main (int argc, char** argv)
     }
     {
         auto k = checkKeys();
-        const auto line = juce::String ("SONG KEY (impact tuning)          ") + (k.ok ? "OK    " : "FAIL  ") + k.notes;
+        const auto line = juce::String ("SONG KEY (impact in tune)         ") + (k.ok ? "OK    " : "FAIL  ") + k.notes;
         std::printf ("\n%s\n", line.toRawUTF8());
         report << line << "\n";
         if (! k.ok) ++failures;
