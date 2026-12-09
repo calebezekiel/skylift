@@ -6,7 +6,9 @@ on:
 
 jobs:
   mac:
-    runs-on: macos-latest
+    # Intel runner: the arm64 macos-latest pool repeatedly failed to pick up the job.
+    # Still builds a universal (arm64 + x86_64) plugin.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
