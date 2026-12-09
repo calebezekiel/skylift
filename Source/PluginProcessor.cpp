@@ -16,17 +16,20 @@ namespace
         { 0.35f,   80.f,  2500.f, false, 0.45f,  40.f,  400.f, 0.00f }, // Sub rise
     };
 
-    // Impact versions: sine drop (f0 down to f1), noise burst, and how fast each fades
-    struct ImpactDef { float boom, f0, f1, fRate, envRate, noise, noiseRate; };
+    // Impact versions. Each is a pitched boom (saturated so small speakers play it too), a click
+    // on the 1, a bright crash tail, a reverb tail, and a short duck of the music under the hit.
+    struct ImpactDef { float boom, f0, f1, fRate, envRate, drive, click, crash, crashRate, verb, duck; };
     const ImpactDef kImpact[6] =
     {
-        { 0.00f, 125.f, 45.f,  12.f,  5.0f, 0.00f, 20.f }, // Off
-        { 0.90f, 125.f, 45.f,  12.f,  5.0f, 0.00f, 20.f }, // Sub boom
-        { 0.90f, 125.f, 45.f,  12.f,  5.0f, 0.40f, 20.f }, // Boom + crash
-        { 0.20f, 100.f, 55.f,  12.f,  6.0f, 0.60f,  3.f }, // Crash
-        { 0.95f, 180.f, 50.f,  30.f, 11.0f, 0.15f, 60.f }, // Punch
-        { 1.00f,  90.f, 28.f,   5.f,  1.8f, 0.00f, 20.f }, // Deep drop
+        // boom   f0     f1    fRate env   drive click crash crRate verb  duck
+        { 0.00f, 140.f, 45.f, 10.f, 3.0f, 1.0f, 0.0f, 0.00f, 2.0f, 0.00f, 0.0f }, // Off
+        { 0.90f, 150.f, 45.f, 10.f, 2.6f, 3.0f, 0.6f, 0.12f, 4.0f, 0.25f, 0.5f }, // Sub boom
+        { 0.85f, 150.f, 45.f, 10.f, 2.8f, 2.5f, 0.6f, 0.45f, 1.8f, 0.35f, 0.5f }, // Boom + crash
+        { 0.30f, 120.f, 55.f, 12.f, 5.0f, 1.5f, 0.5f, 0.65f, 1.3f, 0.45f, 0.4f }, // Crash
+        { 0.95f, 220.f, 50.f, 28.f, 6.0f, 4.0f, 1.0f, 0.25f, 4.5f, 0.20f, 0.6f }, // Punch
+        { 1.00f, 110.f, 30.f,  4.f, 1.3f, 2.2f, 0.5f, 0.18f, 2.5f, 0.30f, 0.5f }, // Deep drop
     };
+    constexpr float kImpactLevel = 0.75f; // leaves headroom on a loud master
 
     inline float shapeCurve (int c, float b)
     {
@@ -243,6 +246,13 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     reverb.setParameters (rp);
     reverb.setSampleRate (sr);
     reverb.reset();
+    // Impact reverb: a big hall for the tail after the hit
+    juce::Reverb::Parameters ip;
+    ip.roomSize = 0.92f; ip.damping = 0.45f; ip.wetLevel = 1.f; ip.dryLevel = 0.f; ip.width = 1.f;
+    impactVerb.setParameters (ip);
+    impactVerb.setSampleRate (sr);
+    impactVerb.reset();
+    crashA = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 2500.0 / sr));
 
     snT = 10.0; snPhase = 0.0; snAcc = 0.0; snVel = 0.f; snWasOn = false;
     finalPhrase = false;
@@ -316,6 +326,20 @@ void SkyliftProcessor::resetLimiter()
 }
 
 // Silence the dry signal for gapSamples, then fire the impact (immediately if gapSamples is 0)
+void SkyliftProcessor::fireImpact()
+{
+    const auto& im = kImpact[impactIdx];
+    impactActive = true;
+    impactT = 0.0;
+    impactPhase = 0.0;
+    // runs until the slowest part has faded (to -60 dB), plus the reverb tail
+    impactEnd = juce::jmin (6.0, std::log (1000.0) / juce::jmin (im.envRate, im.crash > 0.f ? im.crashRate : 100.f)
+                + (im.verb > 0.f ? 2.5 : 0.0));
+    crashLp[0] = crashLp[1] = 0.f;
+    impactVerb.reset();
+    dropCount.fetch_add (1);
+}
+
 void SkyliftProcessor::startDrop (int iType, int gapSamples)
 {
     autoActive = false;
@@ -331,10 +355,7 @@ void SkyliftProcessor::startDrop (int iType, int gapSamples)
     gapRemaining = gapSamples;
     if (gapSamples <= 0 && iType != 0)
     {
-        impactActive = true;
-        impactT = 0.0;
-        impactPhase = 0.0;
-        dropCount.fetch_add (1);
+        fireImpact();
     }
 }
 
@@ -895,27 +916,53 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             for (int c = 0; c < numCh; ++c) out[c] = 0.f;
             if (--gapRemaining == 0 && impactIdx != 0)
             {
-                impactActive = true;
-                impactT = 0.0;
-                impactPhase = 0.0;
-                dropCount.fetch_add (1);
+                fireImpact();
             }
         }
         if (impactActive)
         {
             const auto& im = kImpact[impactIdx];
             const float t = (float) impactT;
+            const float a = impactAmt * kImpactLevel;
+
+            // duck the music under the hit so it cuts through; back in about a quarter second
+            const float duck = 1.f - im.duck * impactAmt * std::exp (-t * 9.f);
+            for (int c = 0; c < numCh; ++c) out[c] *= duck;
+
+            // boom: falling sine, saturated (adds harmonics that small speakers can play)
             const float f = im.f1 + (im.f0 - im.f1) * std::exp (-t * im.fRate);
             impactPhase += twoPi * (double) f / sr;
             if (impactPhase > twoPi) impactPhase -= twoPi;
             const float env = std::exp (-t * im.envRate);
-            const float nenv = std::exp (-t * im.noiseRate);
-            constexpr float kImpactLevel = 0.8f; // about -2 dB: leaves headroom on a loud master
-            const float boom = std::sin ((float) impactPhase) * env * impactAmt * im.boom * kImpactLevel;
+            const float boom = std::tanh (im.drive * std::sin ((float) impactPhase)) / std::tanh (im.drive)
+                               * env * im.boom;
+
+            // click on the 1: a few milliseconds of bright noise
+            const float clickEnv = im.click * std::exp (-t * 400.f);
+            // crash: high-passed noise, different in each ear for width
+            const float crEnv = im.crash * std::exp (-t * im.crashRate) * juce::jmin (1.f, t * 500.f);
+
+            float hit[kMaxCh] = { 0.f, 0.f };
             for (int c = 0; c < numCh; ++c)
-                out[c] += boom + (rng.nextFloat() * 2.f - 1.f) * nenv * impactAmt * im.noise * kImpactLevel;
+            {
+                const float n = rng.nextFloat() * 2.f - 1.f;
+                crashLp[c] += crashA * (n - crashLp[c]);
+                const float crash = (n - crashLp[c]) * crEnv;
+                hit[c] = (boom + (rng.nextFloat() * 2.f - 1.f) * clickEnv + crash) * a;
+            }
+
+            // reverb tail on the hit
+            if (im.verb > 0.f)
+            {
+                float vl = hit[0] * im.verb, vr = (numCh > 1 ? hit[1] : hit[0]) * im.verb;
+                impactVerb.processStereo (&vl, &vr, 1);
+                hit[0] += vl;
+                if (numCh > 1) hit[1] += vr;
+            }
+            for (int c = 0; c < numCh; ++c) out[c] += hit[c];
+
             impactT += 1.0 / sr;
-            if (env < 0.001f && (im.noise <= 0.f || nenv < 0.001f))
+            if (impactT > impactEnd)
                 impactActive = false;
         }
 

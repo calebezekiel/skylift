@@ -122,6 +122,7 @@ namespace
         double firstFinal = -1.0, dryEnergy = 0.0, lateEnergy = 0.0;
         long dryN = 0, lateN = 0;
         int stageLate = 0;
+        double hitIn = 0.0, hitOut = 0.0; // bright energy just after the drop: input vs output
 
         for (int pos = 0; pos < total; pos += kBlock)
         {
@@ -141,8 +142,12 @@ namespace
             if (head.ppq < startPpq)
                 for (int s = 0; s < n; ++s) { dryEnergy += buf.getSample (0, s) * buf.getSample (0, s); ++dryN; }
             const bool lateWindow = head.ppq >= startPpq + 0.75 * (dropPpq - startPpq) && (pos + n) / kSpb <= finalStart;
+            const bool hitWindow = head.ppq >= dropPpq - 1.0e-6 && head.ppq < dropPpq + 0.5;
+            auto bright = [&] { double e = 0.0; for (int c = 0; c < 2; ++c) for (int s = 1; s < n; ++s) { const double d = buf.getSample (c, s) - buf.getSample (c, s - 1); e += d * d; } return e; };
+            if (hitWindow) hitIn += bright();
             const auto t0 = juce::Time::getHighResolutionTicks();
             proc->processBlock (buf, midi);
+            if (hitWindow) hitOut += bright();
             cpuSeconds += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
             minGain = std::min (minGain, proc->limiterMinGain.load());
 
@@ -196,6 +201,12 @@ namespace
                 if (dropAt < 0) res.fail ("no drop");
                 else if (! (dropAt <= dropPpq + 1.0e-6 && dropPpq < dropAt + blockBeats))
                     res.fail ("drop at beat " + juce::String (dropAt, 3) + ", expected " + juce::String (dropPpq));
+            }
+            if (pr.impact != 0 && pr.iAmt > 0.f)
+            {
+                const double hitDb = 10.0 * std::log10 ((hitOut + 1.0e-12) / (hitIn + 1.0e-12));
+                if (hitDb < 3.0) res.fail ("impact not clearly heard: only " + juce::String (hitDb, 1) + " dB above the track (need 3)");
+                res.notes << "impact +" << juce::String (hitDb, 1) << " dB on the 1; ";
             }
             if (maxShown < 0.99f) res.fail ("display only reached " + juce::String (maxShown * 100.f, 1) + "%");
         }
@@ -265,7 +276,7 @@ namespace
         const int lat = proc.getLatencySamples();
 
         gInputGain = 0.9f;
-        const int total = (int) (24.0 * 4.0 * kSpb); // 24 bars: 8 idle, an 8-bar build, then 8 after
+        const int total = (int) (24.0 * 4.0 * kSpb); // 24 bars: 8 idle, the default build, then the rest after
         juce::AudioBuffer<float> in (2, total), out (2, total);
         makeLoop (in, 0);
         gInputGain = 0.5f;

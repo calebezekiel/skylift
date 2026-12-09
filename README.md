@@ -1,6 +1,6 @@
 # Skylift
 
-One-knob EDM build-up effect: filter rise, beat repeat, snare roll, swoosh, impact and space (reverb, echo, stereo narrowing), with a Lift button, a Drop button, 60 presets and 14 colour schemes. Put it on a group or master track.
+One-knob EDM build-up effect: filter rise, beat repeat, snare roll, swoosh, impact and space (reverb, echo, stereo narrowing), with one Lift button, 60 presets and 14 colour schemes. Put it on a group or master track.
 
 ## Which file goes in which DAW
 
@@ -31,7 +31,7 @@ The Mac job also runs Apple's `auval` check on the Audio Unit. Open the "Check t
 ## Timing and the grid
 
 - Beat Repeat slices are cut on your DAW's beat grid and re-lock to it every slice, so repeats never drift. The phrase is grabbed once when the repeats start; each faster step cuts up that same phrase from its start.
-- **Snap** (Off / Beat / Bar, default Bar): LIFT waits for the next beat or bar line, then runs for the chosen length, so it ends exactly on a bar. DROP cuts the sound a 1/16 note before the next line and the impact lands on it.
+- **Snap** (Off / Beat / Bar, default Bar): LIFT waits for the next beat or bar line, then runs for the chosen length, so it ends exactly on a bar.
 - The status box shows HOST SYNC while your DAW transport is playing. When the transport is stopped, Skylift keeps time with its own clock at the host tempo (FREE CLOCK), so it still works but is not tied to your DAW's bars.
 - Tempo, time signature and bar positions are read from the host (Ableton, Logic, FL Studio, GarageBand all provide them).
 
@@ -46,7 +46,7 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 ## Presets and dropdowns
 
 - **Every preset is a complete build.** Loading one sets every control (and Snap to Bar). Put Skylift on your master or music bus, press play, press LIFT: it waits for the next bar, builds for the preset's length, and drops on the bar by itself.
-- There are 60 presets, each 4, 8 or 16 bars long. Presets 1-25 are the go-to builds: a beat repeat that starts on the first beat and speeds up, a snare roll that starts slow and speeds up (quarters, 8ths, 16ths, 32nds) while getting louder and higher, a rising filter, a riser, reverb or echo that grows while the stereo image narrows, a short silence, and an impact on the downbeat.
+- There are 60 presets, all 4 bars long and tuned for that (pick a longer Length for longer builds). Presets 1-25 are the go-to builds: a beat repeat that starts on the first beat and speeds up, a snare roll that starts slow and speeds up (quarters, 8ths, 16ths, 32nds) while getting louder and higher, a rising filter, a riser, reverb or echo that grows while the stereo image narrows, and an impact on the 1 of the next bar: a boom, a click, a crash and a reverb tail, with the music ducked for a moment under it so it is heard on any speakers.
 - Presets 26-54 are genre flavours (trance, future bass, dubstep, trap, hardstyle, techno, house, DnB, cinematic, short 4-bar hits). Presets 55-60 are single-effect tools to layer with your own sounds.
 - These are informed starting points based on common build-up technique. They are not copies of any particular producer's sound, and they have not been ranked by any chart or survey.
 - Every effect has its own dropdown so you can mix and match after loading a preset.
@@ -62,8 +62,8 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 ## Controls
 
 - **BUILD**: the macro ring. 0 = clean, 1 = full build. During LIFT the ring and percentage climb with the build and show 100% at the drop.
-- **LIFT**: runs BUILD from 0 to 1 over the Length you choose (1-32 bars), then drops by itself. With a beat repeat, the repeats keep speeding up to the end, the last phrase is the grabbed phrase played once at normal speed, and the impact hits on the 1 of the next bar. Without one (or with Impact off) there is a 1/16-note cut before the drop instead. Hit DROP to drop early.
-- **DROP**: ends the build, short silence, then the impact.
+- **LIFT**: runs BUILD from 0 to 1 over the Length you choose (1-32 bars), then drops by itself. With a beat repeat, the repeats keep speeding up to the end, the last phrase is the grabbed phrase played once at normal speed, and the impact hits on the 1 of the next bar. Without one (or with Impact off) there is a 1/16-note cut before the drop instead.
+- **Drop** (no button; it is a parameter for MIDI or automation): ends a build early and fires the impact on the next line.
 - **Filter Rise / Beat Repeat / Snare Roll / Swoosh / Impact / Space**: how much of each part you hear. Each has a dropdown to pick its style.
 - **Beat Repeat** starts on the first beat of the build. It keeps speeding up all the way to the end, and stays punchy: half of it skips the rising filter. "Accelerating" goes 1 beat, 1/2, 1/4, 1/8; "Half-bar accelerating" starts at 2 beats for long builds; "Accelerating + pitch up" also rises in pitch up to an octave.
 - **Snare Roll**: Classic (1/4, 1/8, 1/16, 1/32), Smooth (speeds up continuously), Clap, Trap (8ths, triplets, 16ths, 32nds) and Tight. It gets louder and higher as the build rises and stops for the drop.
@@ -71,7 +71,7 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 - **Curve**: how the build speeds up.
 - The sparkles drift on their own when nothing is playing and dance to the audio going into the plugin.
 
-LIFT and DROP react to any change of their value, so a pad in toggle or momentary mode both work.
+LIFT (and the Drop parameter) react to any change of their value, so a pad in toggle or momentary mode both work.
 
 ## Building on your own Mac (optional)
 

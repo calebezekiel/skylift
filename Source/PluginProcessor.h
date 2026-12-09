@@ -101,6 +101,9 @@ private:
     int gapRemaining = 0, impactIdx = 0;
     bool impactActive = false;
     double impactT = 0.0, impactPhase = 0.0, risePhase = 0.0, risePhase2 = 0.0;
+    double impactEnd = 0.0;
+    float crashLp[2] = { 0.f, 0.f }, crashA = 0.3f;
+    juce::Reverb impactVerb;
 
     // Input analysis
     float lowState = 0.f, slowPeak = 0.f, smLevel = 0.f, smLow = 0.f, smHigh = 0.f;
@@ -119,6 +122,7 @@ private:
     float echoLp[kMaxCh] = { 0.f, 0.f };
 
     void startDrop (int iType, int gapSamples);
+    void fireImpact();
 
     // ---- output stage (built for the master bus) ----
     // When nothing is building, dropping or ringing out, the plugin is a true bypass: the output

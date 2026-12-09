@@ -4,7 +4,7 @@
 namespace
 {
     const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "SNARE ROLL", "SWOOSH", "IMPACT", "SPACE" };
-    const char* kStateNames[5] = { "IDLE", "ARMED: WAITING FOR THE GRID", "BUILDING", "AT PEAK: HIT DROP", "DROP ARMED" };
+    const char* kStateNames[5] = { "IDLE", "ARMED: WAITING FOR THE BAR", "BUILDING", "AT PEAK", "DROPPING ON THE NEXT LINE" };
     constexpr int kSegments = 24;
 
     void fillCombo (juce::AudioProcessorValueTreeState& v, const char* id, juce::ComboBox& box)
@@ -61,9 +61,7 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
 
     startBtn.getProperties().set ("solid", true);
     startBtn.onClick = [this] { flipParam ("autoStart"); };
-    dropBtn.onClick  = [this] { flipParam ("drop"); };
     addAndMakeVisible (startBtn);
-    addAndMakeVisible (dropBtn);
 
     buildA  = std::make_unique<SA> (v, "build",  build);
     filterA = std::make_unique<SA> (v, "filter", filter);
@@ -142,11 +140,8 @@ void SkyliftEditor::setThemeIndex (int idx)
     space.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a2));
 
     startBtn.getProperties().set ("accent", (juce::int64) C (TC::a1).getARGB());
-    dropBtn.getProperties().set  ("accent", (juce::int64) C (TC::a2).getARGB());
     startBtn.setColour (juce::TextButton::textColourOffId, C (TC::onA1));
     startBtn.setColour (juce::TextButton::textColourOnId,  C (TC::onA1));
-    dropBtn.setColour  (juce::TextButton::textColourOffId, C (TC::a2text));
-    dropBtn.setColour  (juce::TextButton::textColourOnId,  C (TC::a2text));
 
     // setColour makes each control refresh its cached text colours
     for (auto* s : { &filter, &repeat, &riser, &impact, &snare, &space })
@@ -281,19 +276,12 @@ void SkyliftEditor::timerCallback()
 
     // pulse the buttons while armed / building (repaint only when their glow changes)
     const float pulse = 0.5f + 0.5f * std::sin ((float) blink * 0.45f);
-    const float startLit = st == 1 ? pulse : (st == 2 || st == 3) ? 1.f : 0.f;
-    const float dropLit  = st == 4 ? pulse : (st == 3 ? 0.6f * pulse + 0.4f : 0.f);
+    const float startLit = (st == 1 || st == 4) ? pulse : (st == 2 || st == 3) ? 1.f : 0.f;
     if (std::abs (startLit - lastStartLit) > 0.01f)
     {
         startBtn.getProperties().set ("lit", (double) startLit);
         startBtn.repaint();
         lastStartLit = startLit;
-    }
-    if (std::abs (dropLit - lastDropLit) > 0.01f)
-    {
-        dropBtn.getProperties().set ("lit", (double) dropLit);
-        dropBtn.repaint();
-        lastDropLit = dropLit;
     }
 
     // While Auto Build drives the level, the big ring shows that level; otherwise it shows the
@@ -526,8 +514,8 @@ void SkyliftEditor::resized()
     statusChip = R (36.f, 738.f, 280.f, 34.f);
 
     meterBar = R (342.f, 676.f, 276.f, 14.f);
-    startBtn.setBounds (R (320.f, 700.f, 192.f, 64.f).toNearestInt());
-    dropBtn.setBounds  (R (512.f, 700.f, 128.f, 64.f).toNearestInt());
+    // LIFT spans the space under the meter (the build drops by itself, so there is no DROP button)
+    startBtn.setBounds (R (320.f, 700.f, 320.f, 64.f).toNearestInt());
 
     barsBox.setBounds  (R (652.f, 716.f, 84.f, 34.f).toNearestInt());
     curveBox.setBounds (R (748.f, 716.f, 84.f, 34.f).toNearestInt());

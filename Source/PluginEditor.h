@@ -34,7 +34,7 @@ private:
     PortalView portal;
     juce::Slider build, filter, repeat, riser, impact, snare, space;
     juce::ComboBox presetBox, barsBox, curveBox, snapBox, fBox, rBox, sBox, iBox, snBox, spBox;
-    juce::TextButton startBtn { "LIFT" }, dropBtn { "DROP" };
+    juce::TextButton startBtn { "LIFT" };
 
     std::unique_ptr<SA> buildA, filterA, repeatA, riserA, impactA, snareA, spaceA;
     std::unique_ptr<CA> presetA, barsA, curveA, snapA, fA, rA, sA, iA, snA, spA;
@@ -44,7 +44,7 @@ private:
     int state = 0;
     bool synced = false;
     bool wasDriving = false;
-    float portalDt = 0.f, lastStartLit = -1.f, lastDropLit = -1.f, shownLevel = -1.f;
+    float portalDt = 0.f, lastStartLit = -1.f, shownLevel = -1.f;
     int quietTicks = 0;
     int lastOnsets = 0, lastDrops = 0;
     double lastTick = 0.0;
