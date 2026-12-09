@@ -1,6 +1,6 @@
 # Skylift
 
-One-knob EDM build-up effect: filter rise, beat repeat, swoosh and impact, with an Auto Build button, a Drop button, 50 presets and 14 colour schemes. Put it on a group or master track.
+One-knob EDM build-up effect: filter rise, beat repeat, snare roll, swoosh, impact and space (reverb, echo, stereo narrowing), with an Auto Build button, a Drop button, 50 presets and 14 colour schemes. Put it on a group or master track.
 
 ## Which file goes in which DAW
 
@@ -45,8 +45,9 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 
 ## Presets and dropdowns
 
-- Presets 1-15 are the essentials: the classic structure most club and festival builds use (a roll that speeds up through quarter notes, 8ths, 16ths and 32nds, a rising resonant high-pass filter, a noise riser, and an impact on the downbeat). Start there.
-- Presets 16-50 are genre flavours (trance, future bass, dubstep, trap, hardstyle, techno, house, DnB, cinematic, and short 1-2 bar hits) and single-effect tools.
+- **Every preset is a complete build.** Loading one sets every control (and Snap to Bar). Put Skylift on your master or music bus, press play, press AUTO BUILD: it waits for the next bar, builds for the preset's length, and drops on the bar by itself.
+- Presets 1-15 are the go-to builds: a beat repeat that starts on the first beat and speeds up, a snare roll that starts slow and speeds up (quarters, 8ths, 16ths, 32nds) while getting louder and higher, a rising filter, a riser, reverb or echo that grows while the stereo image narrows, a short silence, and an impact on the downbeat.
+- Presets 16-44 are genre flavours (trance, future bass, dubstep, trap, hardstyle, techno, house, DnB, cinematic, short 1-2 bar hits). Presets 45-50 are single-effect tools to layer with your own sounds.
 - These are informed starting points based on common build-up technique. They are not copies of any particular producer's sound, and they have not been ranked by any chart or survey.
 - Every effect has its own dropdown so you can mix and match after loading a preset.
 - Map the Preset dropdown to a MIDI knob in Ableton (Cmd+M) to flip through presets live.
@@ -56,7 +57,10 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 - **BUILD**: the macro ring. 0 = clean, 1 = full build. During AUTO BUILD the ring and percentage climb with the build and show 100% at the drop.
 - **AUTO BUILD**: runs BUILD from 0 to 1 over the Length you choose (1-64 bars). When it reaches the top it drops by itself: a 1/16-note cut, then the impact on the bar line where the build ends. Hit DROP to drop early.
 - **DROP**: ends the build, short silence, then the impact.
-- **Filter Rise / Beat Repeat / Swoosh / Impact**: how much of each part you hear.
+- **Filter Rise / Beat Repeat / Snare Roll / Swoosh / Impact / Space**: how much of each part you hear. Each has a dropdown to pick its style.
+- **Beat Repeat** starts on the first beat of the build. "Accelerating" goes 1 beat, 1/2, 1/4, 1/8; "Half-bar accelerating" starts at 2 beats for long builds; "Accelerating + pitch up" also rises in pitch up to an octave.
+- **Snare Roll**: Classic (1/4, 1/8, 1/16, 1/32), Smooth (speeds up continuously), Clap, Trap (8ths, triplets, 16ths, 32nds) and Tight. It gets louder and higher as the build rises and stops for the drop.
+- **Space**: reverb rise, ping-pong echo rise, narrow (stereo closes toward mono so the drop hits wide), or combinations.
 - **Curve**: how the build speeds up.
 - The sparkles drift on their own when nothing is playing and dance to the audio going into the plugin.
 

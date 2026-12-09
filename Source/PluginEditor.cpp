@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* kCardNames[4] = { "FILTER RISE", "BEAT REPEAT", "SWOOSH", "IMPACT" };
+    const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "SNARE ROLL", "SWOOSH", "IMPACT", "SPACE" };
     const char* kStateNames[5] = { "IDLE", "ARMED: WAITING FOR THE GRID", "BUILDING", "AT PEAK: HIT DROP", "DROP ARMED" };
     constexpr int kSegments = 24;
 
@@ -41,6 +41,8 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
     setupKnob (repeat, false);
     setupKnob (riser,  false);
     setupKnob (impact, false);
+    setupKnob (snare,  false);
+    setupKnob (space,  false);
     build.addMouseListener (this, false); // so the sparkles can follow the pointer
 
     auto& v = proc.apvts;
@@ -52,7 +54,9 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
     fillCombo (v, "rMode",    rBox);
     fillCombo (v, "sType",    sBox);
     fillCombo (v, "iType",    iBox);
-    for (auto* box : { &presetBox, &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox })
+    fillCombo (v, "snType",   snBox);
+    fillCombo (v, "spType",   spBox);
+    for (auto* box : { &presetBox, &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
         addAndMakeVisible (*box);
 
     startBtn.getProperties().set ("solid", true);
@@ -66,6 +70,8 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
     repeatA = std::make_unique<SA> (v, "repeat", repeat);
     riserA  = std::make_unique<SA> (v, "riser",  riser);
     impactA = std::make_unique<SA> (v, "impact", impact);
+    snareA  = std::make_unique<SA> (v, "snare",  snare);
+    spaceA  = std::make_unique<SA> (v, "space",  space);
     presetA = std::make_unique<CA> (v, "preset",   presetBox);
     barsA   = std::make_unique<CA> (v, "autoBars", barsBox);
     curveA  = std::make_unique<CA> (v, "curve",    curveBox);
@@ -74,8 +80,10 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
     rA      = std::make_unique<CA> (v, "rMode",    rBox);
     sA      = std::make_unique<CA> (v, "sType",    sBox);
     iA      = std::make_unique<CA> (v, "iType",    iBox);
+    snA     = std::make_unique<CA> (v, "snType",   snBox);
+    spA     = std::make_unique<CA> (v, "spType",   spBox);
 
-    for (auto* s : { &filter, &repeat, &riser, &impact })
+    for (auto* s : { &filter, &repeat, &riser, &impact, &snare, &space })
     {
         s->textFromValueFunction = [] (double val) { return juce::String (juce::roundToInt (val * 100.0)) + "%"; };
         s->valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
@@ -130,6 +138,8 @@ void SkyliftEditor::setThemeIndex (int idx)
     repeat.setColour (juce::Slider::rotarySliderFillColourId, C (TC::a1));
     riser.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a2));
     impact.setColour (juce::Slider::rotarySliderFillColourId, C (TC::a2));
+    snare.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a1));
+    space.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a2));
 
     startBtn.getProperties().set ("accent", (juce::int64) C (TC::a1).getARGB());
     dropBtn.getProperties().set  ("accent", (juce::int64) C (TC::a2).getARGB());
@@ -139,9 +149,9 @@ void SkyliftEditor::setThemeIndex (int idx)
     dropBtn.setColour  (juce::TextButton::textColourOnId,  C (TC::a2text));
 
     // setColour makes each control refresh its cached text colours
-    for (auto* s : { &filter, &repeat, &riser, &impact })
+    for (auto* s : { &filter, &repeat, &riser, &impact, &snare, &space })
         s->setColour (juce::Slider::textBoxTextColourId, C (TC::text));
-    for (auto* b : { &presetBox, &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox })
+    for (auto* b : { &presetBox, &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
     {
         b->setColour (juce::ComboBox::textColourId, C (TC::text));
         b->setColour (juce::ComboBox::backgroundColourId, C (TC::dd));
@@ -390,7 +400,7 @@ void SkyliftEditor::paint (juce::Graphics& g)
     // module cards
     Font lab (FontOptions (12.f * sc));
     lab.setExtraKerningFactor (0.16f);
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         g.setColour (C (TC::card));
         g.fillRoundedRectangle (cards[i], 14.f * sc);
@@ -398,7 +408,7 @@ void SkyliftEditor::paint (juce::Graphics& g)
         g.drawRoundedRectangle (cards[i].reduced (0.5f), 14.f * sc, 1.f);
         g.setColour (C (TC::muted));
         g.setFont (lab);
-        g.drawText (kCardNames[i], cards[i].withHeight (32.f * sc), Justification::centred);
+        g.drawText (kCardNames[i], cards[i].withHeight (26.f * sc), Justification::centred);
     }
 
     // deck
@@ -468,21 +478,24 @@ void SkyliftEditor::resized()
 
     logoRect  = R (316.f, 18.f, 330.f, 62.f);
 
-    cards[0] = R (36.f,  144.f, 200.f, 219.f);
-    cards[1] = R (36.f,  381.f, 200.f, 219.f);
-    cards[2] = R (724.f, 144.f, 200.f, 219.f);
-    cards[3] = R (724.f, 381.f, 200.f, 219.f);
+    // three cards down each side: Filter / Repeat / Snare on the left, Swoosh / Impact / Space on the right
+    for (int i = 0; i < 3; ++i)
+    {
+        const float y = 114.f + (float) i * 176.f;
+        cards[i]     = R (36.f,  y, 200.f, 164.f);
+        cards[i + 3] = R (724.f, y, 200.f, 164.f);
+    }
 
-    juce::Slider* knobs[4] = { &filter, &repeat, &riser, &impact };
-    juce::ComboBox* boxes[4] = { &fBox, &rBox, &sBox, &iBox };
-    for (int i = 0; i < 4; ++i)
+    juce::Slider* knobs[6] = { &filter, &repeat, &snare, &riser, &impact, &space };
+    juce::ComboBox* boxes[6] = { &fBox, &rBox, &snBox, &sBox, &iBox, &spBox };
+    for (int i = 0; i < 6; ++i)
     {
         const auto c = cards[i];
-        knobs[i]->setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::roundToInt (80.f * sc), juce::roundToInt (22.f * sc));
-        knobs[i]->setBounds (juce::Rectangle<float> (c.getX() + 20.f * sc, c.getY() + 30.f * sc,
-                                                     160.f * sc, 137.f * sc).toNearestInt());
-        boxes[i]->setBounds (juce::Rectangle<float> (c.getX() + 14.f * sc, c.getY() + 173.f * sc,
-                                                     172.f * sc, 34.f * sc).toNearestInt());
+        knobs[i]->setTextBoxStyle (juce::Slider::TextBoxBelow, false, juce::roundToInt (70.f * sc), juce::roundToInt (18.f * sc));
+        knobs[i]->setBounds (juce::Rectangle<float> (c.getX() + 30.f * sc, c.getY() + 24.f * sc,
+                                                     140.f * sc, 96.f * sc).toNearestInt());
+        boxes[i]->setBounds (juce::Rectangle<float> (c.getX() + 14.f * sc, c.getY() + 124.f * sc,
+                                                     172.f * sc, 30.f * sc).toNearestInt());
     }
 
     // portal: 420 ring around a 310 sparkle circle, centred in the panel

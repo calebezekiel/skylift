@@ -2,73 +2,81 @@
 
 // Option lists for the dropdowns. The index of each name is the value stored in the parameter.
 //   Filter:  0 Off, 1 High-pass, 2 High-pass resonant, 3 Band-pass sweep, 4 Low-pass close, 5 Squeeze
-//   Repeat:  0 Off, 1 Accelerating, 2 Triplet accelerating, 3 Steady 1/8, 4 Steady 1/16, 5 Steady 1/32, 6 Late burst
+//   Repeat:  0 Off, 1 Accelerating, 2 Triplet accelerating, 3 Steady 1/8, 4 Steady 1/16, 5 Steady 1/32,
+//            6 Late burst, 7 Accelerating + pitch up, 8 Half-bar accelerating
 //   Swoosh:  0 Off, 1 Noise riser, 2 White wash, 3 Siren, 4 Dual siren, 5 Sub rise
 //   Impact:  0 Off, 1 Sub boom, 2 Boom + crash, 3 Crash, 4 Punch, 5 Deep drop
+//   Snare:   0 Off, 1 Classic roll, 2 Smooth roll, 3 Clap roll, 4 Trap roll, 5 Tight roll
+//   Space:   0 Off, 1 Reverb rise, 2 Echo rise, 3 Narrow, 4 Reverb + narrow, 5 Echo + reverb wash
 //   Curve:   0 Linear, 1 Slow start, 2 Fast start, 3 S-curve
-//   Length:  0 1 bar, 1 2 bars, 2 4 bars, 3 8 bars, 4 16 bars, 5 32 bars, 6 64 bars (presets only use 0-5)
+//   Length:  0 1 bar, 1 2 bars, 2 4 bars, 3 8 bars, 4 16 bars, 5 32 bars, 6 64 bars
+//
+// Loading a preset sets every control (and Snap to Bar), so a preset is a complete, ready build:
+// press AUTO BUILD with the song playing and it rises and drops on the bar by itself.
+// Every preset except the single-effect tools starts its beat repeat and snare roll on the first
+// beat of the build.
 
 struct BuildPreset
 {
     const char* name;
-    int filt, rep, swoosh, impact, curve, bars;
-    float fAmt, rAmt, sAmt, iAmt;
+    int filt, rep, swoosh, impact, snare, space, curve, bars;
+    float fAmt, rAmt, sAmt, iAmt, snAmt, spAmt;
 };
 
 inline const BuildPreset kPresets[50] =
 {
-    // 1-15: the essentials. These follow the classic structure used in most club and festival
-    // builds: a snare-style roll that speeds up (quarters, 8ths, 16ths, 32nds), a resonant high-pass
-    // rise, a noise riser, and an impact on the downbeat. Start here if you are new.
-    { "Classic 8-Bar Riser",      1, 1, 1, 2, 0, 3, 0.8f, 1.0f, 0.6f, 0.6f },
-    { "Festival 16-Bar Epic",     2, 1, 1, 2, 1, 4, 0.9f, 1.0f, 0.8f, 0.8f },
-    { "Big Room Drop Prep",       1, 4, 2, 2, 0, 3, 0.8f, 0.9f, 0.7f, 0.8f },
-    { "Main Stage Anthem",        2, 1, 4, 2, 3, 4, 0.9f, 0.9f, 0.7f, 0.8f },
-    { "Trap 4-Bar Build",         1, 2, 1, 4, 2, 2, 0.7f, 1.0f, 0.6f, 0.8f },
-    { "Future Bass Swell",        4, 0, 2, 1, 3, 2, 0.9f, 0.0f, 0.7f, 0.6f },
-    { "Progressive Slow Burn",    1, 6, 1, 5, 1, 5, 0.7f, 0.8f, 0.5f, 0.7f },
-    { "Trance Uplift",            3, 2, 3, 1, 3, 3, 0.8f, 0.8f, 0.6f, 0.6f },
-    { "Tech House Roll",          1, 3, 1, 4, 0, 3, 0.7f, 0.7f, 0.4f, 0.6f },
-    { "Electro House Scream",     2, 1, 3, 2, 0, 3, 0.9f, 0.9f, 0.9f, 0.8f },
-    { "Drum and Bass Rollout",    1, 4, 1, 2, 1, 3, 0.8f, 0.8f, 0.6f, 0.7f },
-    { "Pop-EDM Pre-Chorus",       1, 3, 2, 1, 3, 2, 0.6f, 0.5f, 0.5f, 0.5f },
-    { "Radio Quick Lift",         1, 1, 1, 1, 0, 1, 0.7f, 0.8f, 0.5f, 0.5f },
-    { "Two-Bar Quick Roll",       0, 1, 0, 4, 0, 1, 0.0f, 1.0f, 0.0f, 0.7f },
-    { "Hardstyle Rave Build",     2, 4, 3, 2, 2, 3, 0.8f, 1.0f, 0.8f, 0.8f },
-    // 16-50: genre flavours and single-effect tools
-    { "Euphoric Trance Lift",     1, 2, 4, 5, 1, 4, 0.8f, 0.7f, 0.7f, 0.7f },
-    { "Melodic Dubstep Rise",     5, 1, 2, 5, 1, 3, 0.8f, 0.8f, 0.6f, 0.9f },
-    { "Riddim Tension",           2, 3, 5, 4, 0, 2, 0.7f, 1.0f, 0.5f, 0.9f },
-    { "Brostep Snarl Build",      3, 1, 3, 2, 0, 2, 0.9f, 0.9f, 0.8f, 0.9f },
-    { "Trap Triplet Roll",        0, 2, 0, 4, 0, 2, 0.0f, 1.0f, 0.0f, 0.8f },
-    { "Hardcore Frenzy",          2, 5, 3, 2, 2, 2, 0.9f, 1.0f, 0.9f, 0.9f },
-    { "Techno Tension Loop",      2, 4, 0, 0, 1, 4, 0.9f, 0.7f, 0.0f, 0.0f },
-    { "Minimal Filter Sweep",     1, 0, 0, 0, 0, 3, 0.9f, 0.0f, 0.0f, 0.0f },
-    { "Deep House Filter Lift",   5, 0, 1, 1, 1, 3, 0.7f, 0.0f, 0.3f, 0.4f },
-    { "Dirty House Siren",        3, 4, 4, 2, 2, 2, 0.8f, 0.8f, 0.8f, 0.8f },
-    { "Bass House Slam",          1, 5, 1, 4, 2, 2, 0.8f, 0.9f, 0.6f, 0.9f },
-    { "Liquid DnB Lift",          4, 0, 2, 1, 3, 3, 0.7f, 0.0f, 0.5f, 0.5f },
-    { "Jungle Tension",           3, 2, 1, 4, 2, 2, 0.8f, 0.8f, 0.6f, 0.7f },
-    { "Underwater Rise",          4, 0, 5, 5, 3, 3, 1.0f, 0.0f, 0.6f, 0.7f },
-    { "Lo-fi Tape Rise",          4, 3, 2, 1, 1, 2, 0.6f, 0.4f, 0.3f, 0.4f },
-    { "Cinematic Swell",          3, 0, 5, 5, 1, 4, 0.8f, 0.0f, 0.8f, 1.0f },
-    { "Dark Tension Sub Rise",    4, 6, 5, 5, 1, 3, 0.9f, 0.6f, 0.9f, 1.0f },
-    { "Dark Phonk Tension",       2, 2, 5, 4, 0, 2, 0.7f, 0.8f, 0.6f, 0.9f },
-    { "Moombahton Build",         1, 3, 4, 2, 0, 2, 0.7f, 0.8f, 0.7f, 0.7f },
-    { "Latin Club Pre-Drop",      3, 2, 2, 2, 2, 2, 0.7f, 0.8f, 0.6f, 0.7f },
-    { "Dance Pop Break Build",    5, 3, 2, 1, 3, 2, 0.7f, 0.6f, 0.5f, 0.6f },
-    { "Disco House Lift",         1, 0, 2, 1, 3, 3, 0.7f, 0.0f, 0.4f, 0.4f },
-    { "Synthwave Rise",           4, 0, 1, 1, 1, 3, 0.8f, 0.0f, 0.6f, 0.6f },
-    { "Psytrance Hypnotic",       3, 4, 1, 1, 1, 4, 0.8f, 0.7f, 0.5f, 0.6f },
-    { "Gabber Stomp Build",       2, 5, 3, 4, 2, 2, 1.0f, 1.0f, 0.8f, 1.0f },
-    { "Breakbeat Rave Riser",     3, 2, 4, 2, 0, 3, 0.8f, 0.8f, 0.8f, 0.7f },
-    { "UK Garage Skip",           5, 2, 2, 4, 3, 2, 0.6f, 0.7f, 0.4f, 0.6f },
-    { "Afro House Lift",          1, 3, 2, 1, 3, 3, 0.6f, 0.5f, 0.4f, 0.5f },
-    { "Hybrid Trap 1-Bar Hit",    2, 5, 1, 4, 2, 0, 0.8f, 1.0f, 0.6f, 1.0f },
-    { "Last-Second Fake-Out",     1, 6, 1, 0, 2, 1, 0.8f, 1.0f, 0.6f, 0.0f },
-    { "Instant Tension",          2, 5, 3, 4, 2, 0, 0.9f, 1.0f, 0.8f, 0.8f },
-    { "Slow Sweep Only",          1, 0, 0, 0, 1, 4, 1.0f, 0.0f, 0.0f, 0.0f },
-    { "Stutter Only",             0, 1, 0, 0, 0, 2, 0.0f, 1.0f, 0.0f, 0.0f },
-    { "Riser Only",               0, 0, 1, 0, 1, 3, 0.0f, 0.0f, 1.0f, 0.0f },
-    { "Boom Drop Only",           0, 0, 0, 5, 0, 2, 0.0f, 0.0f, 0.0f, 1.0f },
+    //  name                         filt rep sw  imp sn  sp  crv bars  filter repeat swoosh impact snare  space
+    // 1-15: the go-to builds. Start here.
+    { "Classic 8-Bar Build",          1,  1,  1,  2,  1,  4,  0,  3,   0.80f, 1.0f, 0.60f, 0.80f, 0.75f, 0.50f },
+    { "Festival Main Stage 16",       2,  8,  1,  2,  1,  4,  1,  4,   0.90f, 1.0f, 0.70f, 0.90f, 0.80f, 0.60f },
+    { "Big Room Snare Climb",         1,  1,  2,  4,  5,  3,  0,  3,   0.80f, 1.0f, 0.60f, 0.90f, 0.85f, 0.60f },
+    { "Pitch-Up Stutter Rise",        2,  7,  1,  2,  1,  4,  3,  3,   0.85f, 1.0f, 0.60f, 0.80f, 0.70f, 0.50f },
+    { "Progressive House Lift",       1,  8,  1,  3,  2,  1,  1,  4,   0.75f, 1.0f, 0.50f, 0.70f, 0.60f, 0.60f },
+    { "Future Bass Swell",            4,  2,  2,  1,  3,  5,  3,  2,   0.85f, 1.0f, 0.60f, 0.70f, 0.60f, 0.60f },
+    { "Trap 4-Bar Hype",              1,  2,  1,  4,  4,  2,  2,  2,   0.70f, 1.0f, 0.50f, 0.90f, 0.80f, 0.50f },
+    { "Trance Uplifter",              3,  8,  1,  2,  2,  4,  1,  4,   0.80f, 1.0f, 0.60f, 0.80f, 0.75f, 0.60f },
+    { "Dubstep Pre-Drop",             5,  1,  5,  5,  1,  3,  0,  3,   0.80f, 1.0f, 0.60f, 0.95f, 0.75f, 0.70f },
+    { "Tech House Tension",           1,  8,  1,  4,  5,  2,  3,  3,   0.70f, 1.0f, 0.40f, 0.70f, 0.60f, 0.50f },
+    { "Electro House Scream",         2,  7,  3,  2,  1,  4,  0,  3,   0.90f, 1.0f, 0.80f, 0.90f, 0.80f, 0.50f },
+    { "Drum and Bass Rollout",        1,  1,  1,  2,  2,  2,  2,  3,   0.80f, 1.0f, 0.60f, 0.80f, 0.70f, 0.50f },
+    { "Pop EDM Pre-Chorus",           1,  8,  2,  3,  3,  1,  3,  2,   0.60f, 1.0f, 0.40f, 0.60f, 0.60f, 0.50f },
+    { "Quick 2-Bar Lift",             1,  1,  1,  2,  1,  3,  2,  1,   0.75f, 1.0f, 0.50f, 0.75f, 0.70f, 0.60f },
+    { "Hardstyle Rave Build",         2,  1,  3,  4,  5,  4,  2,  3,   0.85f, 1.0f, 0.80f, 0.95f, 0.80f, 0.50f },
+    // 16-44: genre flavours
+    { "Euphoric 32-Bar Journey",      1,  8,  1,  2,  2,  4,  1,  5,   0.80f, 1.0f, 0.60f, 0.80f, 0.70f, 0.60f },
+    { "Melodic Dubstep Rise",         5,  2,  2,  5,  1,  5,  1,  3,   0.80f, 1.0f, 0.60f, 0.90f, 0.70f, 0.60f },
+    { "Riddim Tension",               2,  1,  5,  4,  1,  3,  0,  2,   0.75f, 1.0f, 0.50f, 0.95f, 0.80f, 0.60f },
+    { "Brostep Snarl",                3,  7,  3,  2,  5,  3,  0,  3,   0.90f, 1.0f, 0.70f, 0.90f, 0.80f, 0.60f },
+    { "Trap Triplet Roll",            1,  2,  1,  4,  4,  2,  0,  1,   0.50f, 1.0f, 0.30f, 0.90f, 0.85f, 0.40f },
+    { "Hardcore Frenzy",              2,  1,  3,  2,  5,  3,  2,  2,   0.90f, 1.0f, 0.85f, 0.95f, 0.85f, 0.60f },
+    { "Techno Tension Loop",          2,  8,  1,  3,  2,  2,  1,  4,   0.85f, 1.0f, 0.40f, 0.60f, 0.50f, 0.60f },
+    { "Deep House Filter Lift",       5,  8,  1,  1,  3,  1,  1,  3,   0.70f, 1.0f, 0.30f, 0.50f, 0.50f, 0.50f },
+    { "Bass House Slam",              1,  1,  1,  4,  5,  3,  2,  2,   0.80f, 1.0f, 0.60f, 0.95f, 0.80f, 0.60f },
+    { "Dirty House Siren",            3,  1,  4,  2,  3,  4,  2,  2,   0.80f, 1.0f, 0.75f, 0.80f, 0.70f, 0.50f },
+    { "Liquid DnB Lift",              4,  8,  2,  1,  2,  5,  3,  3,   0.70f, 1.0f, 0.50f, 0.60f, 0.55f, 0.60f },
+    { "Jungle Tension",               3,  2,  1,  4,  2,  2,  2,  2,   0.80f, 1.0f, 0.60f, 0.80f, 0.70f, 0.50f },
+    { "Underwater Rise",              4,  1,  5,  5,  2,  1,  3,  3,   1.00f, 1.0f, 0.60f, 0.80f, 0.55f, 0.70f },
+    { "Lo-fi Tape Rise",              4,  3,  2,  1,  3,  2,  1,  2,   0.60f, 1.0f, 0.30f, 0.50f, 0.50f, 0.50f },
+    { "Cinematic Swell",              3,  8,  5,  5,  2,  5,  1,  4,   0.80f, 1.0f, 0.80f, 1.00f, 0.60f, 0.80f },
+    { "Dark Sub Tension",             4,  7,  5,  5,  1,  3,  1,  3,   0.90f, 1.0f, 0.85f, 1.00f, 0.65f, 0.70f },
+    { "Phonk Tension",                2,  2,  5,  4,  4,  2,  0,  2,   0.70f, 1.0f, 0.60f, 0.90f, 0.80f, 0.50f },
+    { "Moombahton Build",             1,  8,  4,  2,  3,  4,  0,  2,   0.70f, 1.0f, 0.70f, 0.80f, 0.70f, 0.50f },
+    { "Latin Club Pre-Drop",          3,  2,  2,  2,  3,  1,  2,  2,   0.70f, 1.0f, 0.60f, 0.80f, 0.70f, 0.50f },
+    { "Dance Pop Break",              5,  8,  2,  3,  3,  4,  3,  2,   0.70f, 1.0f, 0.50f, 0.60f, 0.60f, 0.50f },
+    { "Disco House Lift",             1,  8,  2,  3,  3,  1,  3,  3,   0.70f, 1.0f, 0.40f, 0.50f, 0.55f, 0.50f },
+    { "Synthwave Rise",               4,  8,  1,  1,  2,  5,  1,  3,   0.80f, 1.0f, 0.60f, 0.60f, 0.55f, 0.60f },
+    { "Psytrance Hypnotic",           3,  8,  1,  1,  2,  2,  1,  4,   0.80f, 1.0f, 0.50f, 0.60f, 0.60f, 0.60f },
+    { "Gabber Stomp",                 2,  1,  3,  4,  5,  3,  2,  2,   1.00f, 1.0f, 0.80f, 1.00f, 0.85f, 0.60f },
+    { "Breakbeat Rave Riser",         3,  2,  4,  2,  1,  4,  0,  3,   0.80f, 1.0f, 0.80f, 0.80f, 0.75f, 0.50f },
+    { "UK Garage Skip",               5,  2,  2,  4,  3,  2,  3,  2,   0.60f, 1.0f, 0.40f, 0.70f, 0.60f, 0.50f },
+    { "Afro House Lift",              1,  8,  2,  1,  3,  1,  3,  3,   0.60f, 1.0f, 0.40f, 0.50f, 0.50f, 0.50f },
+    { "1-Bar Instant Hit",            2,  1,  1,  4,  5,  3,  2,  0,   0.80f, 1.0f, 0.60f, 1.00f, 0.80f, 0.60f },
+    { "Fake-Out Silence",             1,  1,  1,  0,  1,  4,  2,  1,   0.80f, 1.0f, 0.60f, 0.00f, 0.75f, 0.60f },
+    // 45-50: single-effect tools, to layer with your own sounds
+    { "Snare Roll Only",              0,  0,  0,  0,  1,  0,  0,  3,   0.00f, 0.0f, 0.00f, 0.00f, 0.85f, 0.00f },
+    { "Filter Sweep Only",            2,  0,  0,  0,  0,  0,  1,  3,   1.00f, 0.0f, 0.00f, 0.00f, 0.00f, 0.00f },
+    { "Stutter Only",                 0,  1,  0,  0,  0,  0,  0,  2,   0.00f, 1.0f, 0.00f, 0.00f, 0.00f, 0.00f },
+    { "Riser Only",                   0,  0,  1,  0,  0,  1,  1,  3,   0.00f, 0.0f, 1.00f, 0.00f, 0.00f, 0.50f },
+    { "Space Throw Only",             0,  0,  0,  0,  0,  5,  1,  2,   0.00f, 0.0f, 0.00f, 0.00f, 0.00f, 0.80f },
+    { "Impact Only",                  0,  0,  0,  2,  0,  0,  0,  1,   0.00f, 0.0f, 0.00f, 1.00f, 0.00f, 0.00f },
 };

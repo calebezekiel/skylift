@@ -52,6 +52,8 @@ public:
     std::atomic<int>   autoState { 0 };      // 0 idle, 1 armed, 2 building, 3 at peak, 4 drop armed
     std::atomic<bool>  hostSynced { false }; // true while the host transport is running and giving beat positions
     std::atomic<bool>  autoDriving { false }; // true while Auto Build (or its drop cut) sets the build level
+    std::atomic<int>   snareHits { 0 };      // increments on every snare-roll hit (for tests and visuals)
+    std::atomic<int>   repeatStage { 0 };    // current beat-repeat step, 0 = not repeating
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -73,7 +75,8 @@ private:
     // Beat repeat: rolling history of the dry input + a frozen loop slice
     std::vector<float> hist[kMaxCh], stut[kMaxCh];
     int histSize = 0, writePos = 0;
-    int sliceLen = 0, stutPos = 0, stage = 0, lastRepeatMode = -1;
+    int sliceLen = 0, stage = 0, lastRepeatMode = -1;
+    double stutPos = 0.0; // read position in the loop slice (fractional, so the loop can pitch up)
     int captureLen = 0; // length of the phrase grabbed when the repeats started
 
     bool autoDropGap = false; // the drop cut that Auto Build fired is in progress (meter shows 100%)
@@ -99,6 +102,18 @@ private:
     // Input analysis
     float lowState = 0.f, slowPeak = 0.f, smLevel = 0.f, smLow = 0.f, smHigh = 0.f;
     int sinceOnset = 0;
+
+    // Snare roll voice
+    juce::dsp::StateVariableTPTFilter<float> snNoiseF;
+    double snT = 10.0, snPhase = 0.0, snAcc = 0.0;
+    float snVel = 0.f, snF0 = 200.f, snDecay = 20.f;
+    bool snWasOn = false;
+
+    // Space: reverb, ping-pong echo, stereo narrowing
+    juce::Reverb reverb;
+    std::vector<float> echo[kMaxCh];
+    int echoSize = 0, echoPos = 0;
+    float echoLp[kMaxCh] = { 0.f, 0.f };
 
     void startDrop (int iType, int gapSamples);
 

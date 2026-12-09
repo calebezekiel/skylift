@@ -32,12 +32,12 @@ private:
     int themeIdx = 0;
 
     PortalView portal;
-    juce::Slider build, filter, repeat, riser, impact;
-    juce::ComboBox presetBox, barsBox, curveBox, snapBox, fBox, rBox, sBox, iBox;
+    juce::Slider build, filter, repeat, riser, impact, snare, space;
+    juce::ComboBox presetBox, barsBox, curveBox, snapBox, fBox, rBox, sBox, iBox, snBox, spBox;
     juce::TextButton startBtn { "AUTO BUILD" }, dropBtn { "DROP" };
 
-    std::unique_ptr<SA> buildA, filterA, repeatA, riserA, impactA;
-    std::unique_ptr<CA> presetA, barsA, curveA, snapA, fA, rA, sA, iA;
+    std::unique_ptr<SA> buildA, filterA, repeatA, riserA, impactA, snareA, spaceA;
+    std::unique_ptr<CA> presetA, barsA, curveA, snapA, fA, rA, sA, iA, snA, spA;
 
     float sc = 1.f;
     float level = 0.f;
@@ -47,7 +47,7 @@ private:
     int lastOnsets = 0, lastDrops = 0;
     double lastTick = 0.0;
     int blink = 0;
-    juce::Rectangle<float> cards[4], logoRect, statusChip, meterBar;
+    juce::Rectangle<float> cards[6], logoRect, statusChip, meterBar;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkyliftEditor)
 };

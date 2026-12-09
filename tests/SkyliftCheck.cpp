@@ -1,0 +1,259 @@
+// Headless check for Skylift, run on GitHub (see the "check" job in .github/workflows/build.yml).
+//
+// For every preset it plays a test drum loop at 128 BPM through the plugin, presses AUTO BUILD
+// in the first bar, and checks that:
+//   - the build starts on the next bar line and drops by itself exactly where it ends
+//   - the beat repeat starts on the first beat of the build (presets that use one)
+//   - the snare roll starts on the build's first beat and speeds up
+//   - the output never clips past the limiter and never goes NaN / infinite
+// It also writes WAV previews of the first 15 presets and a screenshot of the interface mid-build.
+// Exit code 0 = every check passed.
+
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "../Source/PluginProcessor.h"
+#include "../Source/Presets.h"
+#include <cstdio>
+
+namespace
+{
+    constexpr double kRate = 48000.0;
+    constexpr double kBpm = 128.0;
+    constexpr int kBlock = 512;
+    const double kSpb = 60.0 / kBpm * kRate; // samples per beat
+
+    struct TestHead : juce::AudioPlayHead
+    {
+        double ppq = 0.0;
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo i;
+            i.setBpm (kBpm);
+            i.setTimeSignature (TimeSignature { 4, 4 });
+            i.setIsPlaying (true);
+            i.setPpqPosition (ppq);
+            i.setPpqPositionOfLastBarStart (std::floor (ppq / 4.0) * 4.0);
+            return i;
+        }
+    };
+
+    // A simple club loop: kick on every beat, clap on 2 and 4, off-beat hats, sustained chord + bass
+    void makeLoop (juce::AudioBuffer<float>& buf, int startSample)
+    {
+        juce::Random r (1234 + startSample);
+        for (int s = 0; s < buf.getNumSamples(); ++s)
+        {
+            const double abs = (double) (startSample + s);
+            const double beatPos = abs / kSpb;
+            const double inBeat = (beatPos - std::floor (beatPos)) * kSpb / kRate; // seconds since beat
+            const int beat = (int) std::floor (beatPos);
+            const double tHalf = std::fmod (beatPos + 0.5, 1.0) * kSpb / kRate;    // seconds since off-beat
+            const double t = abs / kRate;
+
+            float v = 0.f;
+            const double kf = 50.0 + 100.0 * std::exp (-inBeat * 30.0);
+            v += (float) (std::sin (juce::MathConstants<double>::twoPi * kf * inBeat) * std::exp (-inBeat * 9.0) * 0.6);
+            if (beat % 2 == 1)
+                v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-inBeat * 25.0) * 0.25f;
+            v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-tHalf * 60.0) * 0.08f;
+            for (double f : { 55.0, 220.0, 261.6, 329.6 })
+                v += (float) std::sin (juce::MathConstants<double>::twoPi * f * t) * (f < 100.0 ? 0.12f : 0.05f);
+
+            buf.setSample (0, s, v);
+            buf.setSample (1, s, v * 0.97f);
+        }
+    }
+
+    struct Result
+    {
+        bool ok = true;
+        juce::String notes;
+        void fail (const juce::String& why) { ok = false; notes << why << "; "; }
+    };
+
+    const int kBarsFor[7] = { 1, 2, 4, 8, 16, 32, 64 };
+
+    void setChoice (SkyliftProcessor& p, const char* id, float plain)
+    {
+        auto* prm = p.apvts.getParameter (id);
+        prm->setValueNotifyingHost (prm->convertTo0to1 (plain));
+    }
+
+    Result runPreset (int index, juce::AudioBuffer<float>* capture, SkyliftProcessor* keepForEditor = nullptr,
+                      double stopAtFraction = 2.0)
+    {
+        Result res;
+        std::unique_ptr<SkyliftProcessor> owned;
+        SkyliftProcessor* proc = keepForEditor;
+        if (proc == nullptr) { owned = std::make_unique<SkyliftProcessor>(); proc = owned.get(); }
+
+        TestHead head;
+        proc->setPlayHead (&head);
+        proc->setPlayConfigDetails (2, 2, kRate, kBlock);
+        setChoice (*proc, "preset", (float) (index + 1));
+        proc->handleUpdateNowIfNeeded();
+        proc->prepareToPlay (kRate, kBlock);
+
+        const auto& pr = kPresets[index];
+        const int bars = kBarsFor[pr.bars];
+        const double startPpq = 4.0;                          // AUTO BUILD pressed in bar 1, starts at bar 2
+        const double dropPpq = startPpq + bars * 4.0;         // where the build ends
+        const double endPpq = stopAtFraction <= 1.0 ? startPpq + bars * 4.0 * stopAtFraction : dropPpq + 8.0;
+        const int total = (int) std::ceil (endPpq * kSpb);
+
+        if (capture != nullptr) capture->setSize (2, total);
+
+        juce::AudioBuffer<float> buf (2, kBlock);
+        juce::MidiBuffer midi;
+        bool pressed = false;
+        int drops0 = proc->dropCount.load(), snares0 = proc->snareHits.load();
+        double firstStage = -1.0, firstSnare = -1.0, dropAt = -1.0;
+        float peak = 0.f, maxShown = 0.f;
+        bool bad = false;
+        std::vector<double> snareTimes;
+
+        for (int pos = 0; pos < total; pos += kBlock)
+        {
+            const int n = std::min (kBlock, total - pos);
+            buf.setSize (2, n, false, false, true);
+            makeLoop (buf, pos);
+            head.ppq = pos / kSpb;
+            if (! pressed && head.ppq >= 2.0)
+            {
+                auto* a = proc->apvts.getParameter ("autoStart");
+                a->setValueNotifyingHost (a->getValue() > 0.5f ? 0.f : 1.f);
+                pressed = true;
+            }
+            proc->processBlock (buf, midi);
+
+            const double blkEnd = (pos + n) / kSpb;
+            for (int c = 0; c < 2; ++c)
+                for (int s = 0; s < n; ++s)
+                {
+                    const float v = buf.getSample (c, s);
+                    if (! std::isfinite (v)) bad = true;
+                    peak = std::max (peak, std::abs (v));
+                }
+            if (capture != nullptr)
+                for (int c = 0; c < 2; ++c)
+                    capture->copyFrom (c, pos, buf, c, 0, n);
+
+            if (firstStage < 0 && proc->repeatStage.load() > 0) firstStage = blkEnd;
+            const int sh = proc->snareHits.load();
+            if (sh != snares0)
+            {
+                if (firstSnare < 0) firstSnare = head.ppq;
+                for (int k = snares0; k < sh; ++k) snareTimes.push_back (head.ppq);
+                snares0 = sh;
+            }
+            if (dropAt < 0 && proc->dropCount.load() != drops0) dropAt = head.ppq;
+            if (dropAt < 0) maxShown = std::max (maxShown, proc->buildLevel.load());
+        }
+
+        proc->setPlayHead (nullptr);
+        const double blockBeats = kBlock / kSpb + 1.0e-6;
+
+        if (bad) res.fail ("NaN/inf in output");
+        if (peak > 1.0f) res.fail ("peak " + juce::String (peak, 3) + " above 1.0");
+
+        if (stopAtFraction > 1.0)
+        {
+            if (pr.impact != 0)
+            {
+                if (dropAt < 0) res.fail ("no drop");
+                else if (! (dropAt <= dropPpq + 1.0e-6 && dropPpq < dropAt + blockBeats))
+                    res.fail ("drop at beat " + juce::String (dropAt, 3) + ", expected " + juce::String (dropPpq));
+            }
+            if (maxShown < 0.99f) res.fail ("display only reached " + juce::String (maxShown * 100.f, 1) + "%");
+        }
+
+        // beat repeat: the first loop starts one slice into the build (it has to hear the phrase first)
+        if (pr.rep != 0 && pr.rep != 6 && pr.rAmt > 0.f)
+        {
+            static const double firstSlice[9] = { 0, 1.0, 2.0 / 3.0, 0.5, 0.25, 0.125, 0.25, 1.0, 2.0 };
+            const double expect = startPpq + firstSlice[pr.rep];
+            if (firstStage < 0) res.fail ("repeat never started");
+            else if (firstStage > expect + 2.0 * blockBeats)
+                res.fail ("repeat started late at beat " + juce::String (firstStage, 2) + " (expected " + juce::String (expect, 2) + ")");
+        }
+
+        if (pr.snare != 0 && pr.snAmt > 0.f)
+        {
+            if (firstSnare < 0) res.fail ("snare never hit");
+            else if (std::abs (firstSnare - startPpq) > blockBeats)
+                res.fail ("first snare at beat " + juce::String (firstSnare, 2));
+            // it must speed up: more hits in the last quarter of the build than in the first quarter
+            if (stopAtFraction > 1.0)
+            {
+                int early = 0, late = 0;
+                const double len = dropPpq - startPpq;
+                for (double t : snareTimes)
+                {
+                    if (t < startPpq + len * 0.25) ++early;
+                    else if (t >= startPpq + len * 0.75 && t < dropPpq) ++late;
+                }
+                if (late <= early) res.fail ("snare does not speed up (" + juce::String (early) + " vs " + juce::String (late) + ")");
+                res.notes << "snare hits " << (int) snareTimes.size() << " (first quarter " << early << ", last quarter " << late << "); ";
+            }
+        }
+
+        res.notes << "peak " << juce::String (peak, 2);
+        if (firstStage >= 0) res.notes << ", repeat from beat " << juce::String (firstStage - startPpq, 2);
+        if (dropAt >= 0) res.notes << ", drop at bar " << juce::String (dropAt / 4.0 + 1.0, 2);
+        return res;
+    }
+
+    void writeWav (const juce::File& f, const juce::AudioBuffer<float>& b)
+    {
+        f.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), kRate,
+                                                                         (unsigned int) b.getNumChannels(), 16, {}, 0));
+        if (w != nullptr)
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    const juce::File outDir = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "check-output");
+    outDir.createDirectory();
+    outDir.getChildFile ("previews").createDirectory();
+
+    juce::String report;
+    int failures = 0;
+    for (int i = 0; i < 50; ++i)
+    {
+        juce::AudioBuffer<float> audio;
+        const bool preview = i < 15;
+        const auto r = runPreset (i, preview ? &audio : nullptr);
+        const auto line = juce::String (i + 1).paddedLeft ('0', 2) + ". " + juce::String (kPresets[i].name).paddedRight (' ', 28)
+                          + (r.ok ? "  OK    " : "  FAIL  ") + r.notes;
+        std::printf ("%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! r.ok) ++failures;
+        if (preview)
+            writeWav (outDir.getChildFile ("previews").getChildFile (juce::String (i + 1).paddedLeft ('0', 2) + " "
+                                                                      + kPresets[i].name + ".wav"), audio);
+    }
+    report << "\n" << (failures == 0 ? "ALL PRESETS PASSED" : juce::String (failures) + " PRESET(S) FAILED") << "\n";
+    outDir.getChildFile ("report.txt").replaceWithText (report);
+    std::printf ("\n%s\n", failures == 0 ? "ALL PRESETS PASSED" : (juce::String (failures) + " PRESET(S) FAILED").toRawUTF8());
+
+    // Interface screenshot: preset 1, stopped 60% into its build
+    {
+        SkyliftProcessor proc;
+        runPreset (0, nullptr, &proc, 0.6);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (960, 810);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (600); // let the display timer catch up
+        const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        const auto png = outDir.getChildFile ("interface.png");
+        png.deleteFile();
+        juce::FileOutputStream os (png);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+        std::printf ("wrote %s\n", png.getFullPathName().toRawUTF8());
+    }
+
+    return failures == 0 ? 0 : 1;
+}

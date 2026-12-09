@@ -23,6 +23,8 @@ The Mac package is unsigned: tell the user to right-click it and choose Open.
 - `Source/PluginEditor.*`: the interface (960x810 design, scales by width), logo, color menu, window-size menu.
 - `Source/PortalView.h`: the sparkle field. `Source/SkyliftLookAndFeel.h`: knobs, buttons, dropdowns.
 - `Source/Themes.h`: 14 color schemes (generated data). `Source/Presets.h`: the 50 presets.
+- `tests/SkyliftCheck.cpp`: headless check run by the `check` job. It plays every preset through a test loop, checks timing (repeat and snare start on the first beat, drop on the bar), levels and NaNs, and uploads `Skylift-Check` (report.txt, WAV previews of presets 1-15, interface.png). Read report.txt after every change to the DSP or presets.
+- The Mac job runs on `macos-15-intel` because the arm64 `macos-latest` pool repeatedly failed to pick up jobs. It still builds a universal plugin.
 - Plugin IDs (must not change once users have projects): manufacturer `Sklb`, plugin `Skl1`.
 
 ## Known limits (be honest about these)

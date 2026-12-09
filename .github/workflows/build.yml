@@ -87,3 +87,29 @@ jobs:
         with:
           name: Skylift-Windows
           path: Skylift-Windows.zip
+
+  # Runs every preset through a test loop and checks timing, levels and the interface.
+  # Separate from the installer jobs, so a failed check never blocks the installers.
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DSKYLIFT_CHECK=ON
+
+      - name: Build the check tool
+        run: cmake --build build --config Release --target SkyliftCheck -j 4
+
+      - name: Run the preset check
+        shell: bash
+        run: |
+          EXE=$(find build -name "SkyliftCheck.exe" | head -1)
+          echo "Tool: $EXE"
+          "$EXE" check-output
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Skylift-Check
+          path: check-output

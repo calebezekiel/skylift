@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 # Mac: VST3 + AU.  Windows: VST3.
 # If your macOS is older than 10.15, change GIT_TAG below to 7.0.12.
-project(Skylift VERSION 0.2.0)
+project(Skylift VERSION 0.3.0)
 
 if(APPLE)
     set(PLUGIN_FORMATS VST3 AU)
@@ -53,3 +53,23 @@ target_link_libraries(Skylift
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# Headless check (presets, timing, previews, screenshot). Only built by the "check" job on GitHub:
+#   cmake -B build -DSKYLIFT_CHECK=ON && cmake --build build --target SkyliftCheck
+option(SKYLIFT_CHECK "Build the SkyliftCheck test tool" OFF)
+if(SKYLIFT_CHECK)
+    juce_add_console_app(SkyliftCheck PRODUCT_NAME "SkyliftCheck")
+    target_sources(SkyliftCheck PRIVATE
+        tests/SkyliftCheck.cpp
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp)
+    target_compile_features(SkyliftCheck PRIVATE cxx_std_17)
+    target_compile_definitions(SkyliftCheck PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(SkyliftCheck PRIVATE
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_recommended_config_flags)
+endif()
