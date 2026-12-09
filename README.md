@@ -1,0 +1,74 @@
+# Skylift
+
+One-knob EDM build-up effect: filter rise, beat repeat, swoosh and impact, with an Auto Build button, a Drop button, 50 presets and 14 colour schemes. Put it on a group or master track.
+
+## Which file goes in which DAW
+
+| DAW | Mac | Windows |
+|---|---|---|
+| Ableton Live | VST3 or AU | VST3 |
+| FL Studio | VST3 | VST3 |
+| Logic Pro | AU | no Windows version |
+| GarageBand | AU | no Windows version |
+| Reason 12.5 or newer | VST3 | VST3 |
+| Cubase, Studio One, Bitwig, Reaper | VST3 (Studio One, Bitwig and Reaper also take AU on Mac) | VST3 |
+| Pro Tools | **Not supported.** It only loads AAX, which needs Avid's developer kit and signing. | **Not supported** |
+
+The Mac installer puts in both VST3 and AU. The Windows package is VST3 only. Any DAW that loads VST3 (or AU on Mac) should work, but only the DAWs above were considered, and none has been tried by the developer.
+
+## Get the installers (no compiling on your computer)
+
+1. Make a free account at github.com and create a new empty repository.
+2. Upload everything in this folder (including the hidden `.github` folder).
+3. Open the Actions tab. "Build installers" runs by itself (about 10-15 minutes).
+4. Open the finished run and download:
+   - `Skylift-Mac-Installer` (unzip it, then right-click `Skylift-Mac-Installer.pkg` > Open; it is unsigned, so a plain double-click is blocked)
+   - `Skylift-Windows` (unzip, right-click `Install.bat` > Run as administrator)
+5. In your DAW, rescan plug-ins. Find it as "Skylift".
+
+The Mac job also runs Apple's `auval` check on the Audio Unit. Open the "Check the Audio Unit loads" step in the log. If it says "AU VALIDATION SUCCEEDED", Logic and GarageBand will accept it.
+
+## Timing and the grid
+
+- Beat Repeat slices are cut on your DAW's beat grid and re-lock to it every slice, so repeats never drift.
+- **Snap** (Off / Beat / Bar, default Bar): AUTO BUILD waits for the next beat or bar line, then runs for the chosen length, so it ends exactly on a bar. DROP cuts the sound a 1/16 note before the next line and the impact lands on it.
+- The status box shows HOST SYNC while your DAW transport is playing. When the transport is stopped, Skylift keeps time with its own clock at the host tempo (FREE CLOCK), so it still works but is not tied to your DAW's bars.
+- Tempo, time signature and bar positions are read from the host (Ableton, Logic, FL Studio, GarageBand all provide them).
+
+## Colour schemes
+
+Click the logo or the Skylift name to see all 14 color schemes by name, and to pick a window size. Your choice is saved with your project.
+
+## Resizing
+
+Drag the handle in the bottom-right corner, or click the logo and pick a window size (50% to 150%). Everything scales together, and the size is saved with your project.
+
+## Presets and dropdowns
+
+- Presets 1-15 are the essentials: the classic structure most club and festival builds use (a roll that speeds up through quarter notes, 8ths, 16ths and 32nds, a rising resonant high-pass filter, a noise riser, and an impact on the downbeat). Start there.
+- Presets 16-50 are genre flavours (trance, future bass, dubstep, trap, hardstyle, techno, house, DnB, cinematic, and short 1-2 bar hits) and single-effect tools.
+- These are informed starting points based on common build-up technique. They are not copies of any particular producer's sound, and they have not been ranked by any chart or survey.
+- Every effect has its own dropdown so you can mix and match after loading a preset.
+- Map the Preset dropdown to a MIDI knob in Ableton (Cmd+M) to flip through presets live.
+
+## Controls
+
+- **BUILD**: the macro ring. 0 = clean, 1 = full build.
+- **AUTO BUILD**: runs BUILD from 0 to 1 over the Length you choose (1-64 bars). It holds at the top until you hit DROP.
+- **DROP**: ends the build, short silence, then the impact.
+- **Filter Rise / Beat Repeat / Swoosh / Impact**: how much of each part you hear.
+- **Curve**: how the build speeds up.
+- The sparkles drift on their own when nothing is playing and dance to the audio going into the plugin.
+
+AUTO BUILD and DROP react to any change of their value, so a pad in toggle or momentary mode both work.
+
+## Building on your own Mac (optional)
+
+Needs the free Command Line Tools (`xcode-select --install`) and CMake. Then:
+
+```
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 4
+```
+
+The plugin is copied to `~/Library/Audio/Plug-Ins/VST3/` and `~/Library/Audio/Plug-Ins/Components/`.
