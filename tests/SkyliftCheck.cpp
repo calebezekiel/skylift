@@ -20,6 +20,7 @@ namespace
     constexpr double kBpm = 128.0;
     constexpr int kBlock = 512;
     const double kSpb = 60.0 / kBpm * kRate; // samples per beat
+    float gInputGain = 0.5f;               // test-loop level: 0.5 = a mix at about -7 dBFS
 
     struct TestHead : juce::AudioPlayHead
     {
@@ -58,7 +59,7 @@ namespace
             for (double f : { 55.0, 220.0, 261.6, 329.6 })
                 v += (float) std::sin (juce::MathConstants<double>::twoPi * f * t) * (f < 100.0 ? 0.12f : 0.05f);
 
-            v *= 0.5f; // a mixed track peaking around -6 dBFS, like a real music bus
+            v *= gInputGain;
             buf.setSample (0, s, v);
             buf.setSample (1, s, v * 0.97f);
         }
@@ -71,7 +72,7 @@ namespace
         void fail (const juce::String& why) { ok = false; notes << why << "; "; }
     };
 
-    const int kBarsFor[7] = { 1, 2, 4, 8, 16, 32, 64 };
+    const int kBarsFor[6] = { 1, 2, 4, 8, 16, 32 };
 
     void setChoice (SkyliftProcessor& p, const char* id, float plain)
     {
@@ -96,6 +97,7 @@ namespace
 
         const auto& pr = kPresets[index];
         const int bars = kBarsFor[pr.bars];
+        if (bars < 4 || bars > 16) res.fail ("length " + juce::String (bars) + " bars is outside 4-16");
         const double startPpq = 4.0;                          // AUTO BUILD pressed in bar 1, starts at bar 2
         const double dropPpq = startPpq + bars * 4.0;         // where the build ends
         const double endPpq = stopAtFraction <= 1.0 ? startPpq + bars * 4.0 * stopAtFraction : dropPpq + 8.0;
@@ -237,11 +239,18 @@ int main (int argc, char** argv)
 
     juce::String report;
     int failures = 0;
-    for (int i = 0; i < 50; ++i)
+    for (int i = 0; i < kNumPresets; ++i)
     {
         juce::AudioBuffer<float> audio;
         const bool preview = i < 15;
-        const auto r = runPreset (i, preview ? &audio : nullptr);
+        auto r = runPreset (i, preview ? &audio : nullptr);
+        // second pass on a loud, mastered-level track (peaks near -1 dBFS)
+        gInputGain = 0.9f;
+        auto hot = runPreset (i, nullptr);
+        gInputGain = 0.5f;
+        r.notes << " | HOT INPUT: " << hot.notes.fromFirstOccurrenceOf ("dry peak", true, false).upToFirstOccurrenceOf (", repeat", false, false)
+                                                .upToFirstOccurrenceOf (", drop", false, false);
+        if (! hot.ok) r.fail ("on a loud track: " + hot.notes.upToFirstOccurrenceOf ("dry peak", false, false));
         const auto line = juce::String (i + 1).paddedLeft ('0', 2) + ". " + juce::String (kPresets[i].name).paddedRight (' ', 28)
                           + (r.ok ? "  OK    " : "  FAIL  ") + r.notes;
         std::printf ("%s\n", line.toRawUTF8());

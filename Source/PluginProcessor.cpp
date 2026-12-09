@@ -144,7 +144,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkyliftProcessor::createLayo
     };
 
     StringArray presetNames { "Custom" };
-    for (int i = 0; i < 50; ++i)
+    for (int i = 0; i < kNumPresets; ++i)
         presetNames.add (String (i + 1) + ". " + kPresets[i].name);
 
     // A fresh instance starts exactly on preset 1, so the defaults are its settings
@@ -170,7 +170,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkyliftProcessor::createLayo
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "curve", 1 }, "Curve",
         StringArray { "Linear", "Slow start", "Fast start", "S-curve" }, d.curve));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "autoBars", 1 }, "Auto Length",
-        StringArray { "1 bar", "2 bars", "4 bars", "8 bars", "16 bars", "32 bars", "64 bars" }, d.bars));
+        StringArray { "1 bar", "2 bars", "4 bars", "8 bars", "16 bars", "32 bars" }, d.bars));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "snap", 1 }, "Snap",
         StringArray { "Off", "Beat", "Bar" }, 2));
 
@@ -195,7 +195,7 @@ void SkyliftProcessor::setParam (const char* id, float plainValue)
 
 void SkyliftProcessor::applyPreset (int index)
 {
-    if (index < 0 || index >= 50) return;
+    if (index < 0 || index >= kNumPresets) return;
     const auto& p = kPresets[index];
     setParam ("fType",    (float) p.filt);
     setParam ("rMode",    (float) p.rep);
@@ -335,8 +335,8 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const int iType     = juce::jlimit (0, 5, (int) get ("iType"));
     const int curveType = juce::jlimit (0, 3, (int) get ("curve"));
     const int snap      = juce::jlimit (0, 2, (int) get ("snap")); // 0 off, 1 beat, 2 bar
-    static const int kBars[7] = { 1, 2, 4, 8, 16, 32, 64 };
-    const int bars = kBars[juce::jlimit (0, 6, (int) get ("autoBars"))];
+    static const int kBars[6] = { 1, 2, 4, 8, 16, 32 };
+    const int bars = kBars[juce::jlimit (0, 5, (int) get ("autoBars"))];
     const float autoVal = get ("autoStart");
     const float dropVal = get ("drop");
     const int snType    = juce::jlimit (0, 5, (int) get ("snType"));

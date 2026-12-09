@@ -9,12 +9,12 @@
 //   Snare:   0 Off, 1 Classic roll, 2 Smooth roll, 3 Clap roll, 4 Trap roll, 5 Tight roll
 //   Space:   0 Off, 1 Reverb rise, 2 Echo rise, 3 Narrow, 4 Reverb + narrow, 5 Echo + reverb wash
 //   Curve:   0 Linear, 1 Slow start, 2 Fast start, 3 S-curve
-//   Length:  0 1 bar, 1 2 bars, 2 4 bars, 3 8 bars, 4 16 bars, 5 32 bars, 6 64 bars
+//   Length:  0 1 bar, 1 2 bars, 2 4 bars, 3 8 bars, 4 16 bars, 5 32 bars
 //
 // Loading a preset sets every control (and Snap to Bar), so a preset is a complete, ready build:
 // press AUTO BUILD with the song playing and it rises and drops on the bar by itself.
-// Every preset except the single-effect tools starts its beat repeat and snare roll on the first
-// beat of the build.
+// Every preset is 4, 8 or 16 bars long. Every preset except the single-effect tools starts its
+// beat repeat and snare roll with the build.
 
 struct BuildPreset
 {
@@ -23,10 +23,10 @@ struct BuildPreset
     float fAmt, rAmt, sAmt, iAmt, snAmt, spAmt;
 };
 
-inline const BuildPreset kPresets[50] =
+inline const BuildPreset kPresets[] =
 {
     //  name                         filt rep sw  imp sn  sp  crv bars  filter repeat swoosh impact snare  space
-    // 1-15: the go-to builds. Start here.
+    // 1-25: the go-to builds. Start here.
     { "Classic 8-Bar Build",          1,  1,  1,  2,  1,  4,  0,  3,   0.80f, 1.0f, 0.60f, 0.80f, 0.75f, 0.50f },
     { "Festival Main Stage 16",       2,  8,  1,  2,  1,  4,  1,  4,   0.90f, 1.0f, 0.70f, 0.90f, 0.80f, 0.60f },
     { "Big Room Snare Climb",         1,  1,  2,  4,  5,  3,  0,  3,   0.80f, 1.0f, 0.60f, 0.90f, 0.85f, 0.60f },
@@ -40,14 +40,24 @@ inline const BuildPreset kPresets[50] =
     { "Electro House Scream",         2,  7,  3,  2,  1,  4,  0,  3,   0.90f, 1.0f, 0.80f, 0.90f, 0.80f, 0.50f },
     { "Drum and Bass Rollout",        1,  1,  1,  2,  2,  2,  2,  3,   0.80f, 1.0f, 0.60f, 0.80f, 0.70f, 0.50f },
     { "Pop EDM Pre-Chorus",           1,  8,  2,  3,  3,  1,  3,  2,   0.60f, 1.0f, 0.40f, 0.60f, 0.60f, 0.50f },
-    { "Quick 2-Bar Lift",             1,  1,  1,  2,  1,  3,  2,  1,   0.75f, 1.0f, 0.50f, 0.75f, 0.70f, 0.60f },
+    { "Quick 4-Bar Lift",             1,  1,  1,  2,  1,  3,  2,  2,   0.75f, 1.0f, 0.50f, 0.75f, 0.70f, 0.60f },
     { "Hardstyle Rave Build",         2,  1,  3,  4,  5,  4,  2,  3,   0.85f, 1.0f, 0.80f, 0.95f, 0.80f, 0.50f },
-    // 16-44: genre flavours
-    { "Euphoric 32-Bar Journey",      1,  8,  1,  2,  2,  4,  1,  5,   0.80f, 1.0f, 0.60f, 0.80f, 0.70f, 0.60f },
+    { "Classic 4-Bar Build",          1,  1,  1,  2,  1,  4,  0,  2,   0.80f, 1.0f, 0.60f, 0.80f, 0.75f, 0.50f },
+    { "Classic 16-Bar Build",         1,  8,  1,  2,  1,  4,  1,  4,   0.85f, 1.0f, 0.65f, 0.85f, 0.80f, 0.55f },
+    { "Anthem Pitch Climb 16",        2,  7,  4,  2,  1,  4,  1,  4,   0.90f, 1.0f, 0.70f, 0.90f, 0.80f, 0.60f },
+    { "Clap Roll Lift",               1,  1,  2,  3,  3,  1,  3,  3,   0.70f, 1.0f, 0.50f, 0.70f, 0.75f, 0.50f },
+    { "Smooth Roll Swell",            4,  8,  2,  1,  2,  5,  3,  3,   0.80f, 1.0f, 0.60f, 0.70f, 0.70f, 0.60f },
+    { "Wide-to-Mono Slam",            1,  1,  1,  4,  5,  3,  2,  3,   0.80f, 1.0f, 0.60f, 0.95f, 0.80f, 0.90f },
+    { "Echo Throw Build",             1,  8,  1,  2,  1,  2,  3,  3,   0.75f, 1.0f, 0.50f, 0.80f, 0.70f, 0.70f },
+    { "Siren Festival Rise",          2,  1,  4,  2,  5,  4,  0,  4,   0.90f, 1.0f, 0.75f, 0.90f, 0.80f, 0.60f },
+    { "Deep Sub Build",               4,  1,  5,  5,  1,  3,  1,  3,   0.85f, 1.0f, 0.70f, 1.00f, 0.70f, 0.60f },
+    { "Triplet Trap Climb",           1,  2,  1,  4,  4,  4,  2,  2,   0.70f, 1.0f, 0.50f, 0.90f, 0.80f, 0.50f },
+    // 26-54: genre flavours
+    { "Euphoric 16-Bar Journey",      1,  8,  1,  2,  2,  4,  1,  4,   0.80f, 1.0f, 0.60f, 0.80f, 0.70f, 0.60f },
     { "Melodic Dubstep Rise",         5,  2,  2,  5,  1,  5,  1,  3,   0.80f, 1.0f, 0.60f, 0.90f, 0.70f, 0.60f },
     { "Riddim Tension",               2,  1,  5,  4,  1,  3,  0,  2,   0.75f, 1.0f, 0.50f, 0.95f, 0.80f, 0.60f },
     { "Brostep Snarl",                3,  7,  3,  2,  5,  3,  0,  3,   0.90f, 1.0f, 0.70f, 0.90f, 0.80f, 0.60f },
-    { "Trap Triplet Roll",            1,  2,  1,  4,  4,  2,  0,  1,   0.50f, 1.0f, 0.30f, 0.90f, 0.85f, 0.40f },
+    { "Trap Triplet Roll",            1,  2,  1,  4,  4,  2,  0,  2,   0.50f, 1.0f, 0.30f, 0.90f, 0.85f, 0.40f },
     { "Hardcore Frenzy",              2,  1,  3,  2,  5,  3,  2,  2,   0.90f, 1.0f, 0.85f, 0.95f, 0.85f, 0.60f },
     { "Techno Tension Loop",          2,  8,  1,  3,  2,  2,  1,  4,   0.85f, 1.0f, 0.40f, 0.60f, 0.50f, 0.60f },
     { "Deep House Filter Lift",       5,  8,  1,  1,  3,  1,  1,  3,   0.70f, 1.0f, 0.30f, 0.50f, 0.50f, 0.50f },
@@ -70,13 +80,16 @@ inline const BuildPreset kPresets[50] =
     { "Breakbeat Rave Riser",         3,  2,  4,  2,  1,  4,  0,  3,   0.80f, 1.0f, 0.80f, 0.80f, 0.75f, 0.50f },
     { "UK Garage Skip",               5,  2,  2,  4,  3,  2,  3,  2,   0.60f, 1.0f, 0.40f, 0.70f, 0.60f, 0.50f },
     { "Afro House Lift",              1,  8,  2,  1,  3,  1,  3,  3,   0.60f, 1.0f, 0.40f, 0.50f, 0.50f, 0.50f },
-    { "1-Bar Instant Hit",            2,  1,  1,  4,  5,  3,  2,  0,   0.80f, 1.0f, 0.60f, 1.00f, 0.80f, 0.60f },
-    { "Fake-Out Silence",             1,  1,  1,  0,  1,  4,  2,  1,   0.80f, 1.0f, 0.60f, 0.00f, 0.75f, 0.60f },
-    // 45-50: single-effect tools, to layer with your own sounds
+    { "Short 4-Bar Hit",              2,  1,  1,  4,  5,  3,  2,  2,   0.80f, 1.0f, 0.60f, 1.00f, 0.80f, 0.60f },
+    { "Fake-Out Silence",             1,  1,  1,  0,  1,  4,  2,  2,   0.80f, 1.0f, 0.60f, 0.00f, 0.75f, 0.60f },
+    // 55-60: single-effect tools, to layer with your own sounds
     { "Snare Roll Only",              0,  0,  0,  0,  1,  0,  0,  3,   0.00f, 0.0f, 0.00f, 0.00f, 0.85f, 0.00f },
     { "Filter Sweep Only",            2,  0,  0,  0,  0,  0,  1,  3,   1.00f, 0.0f, 0.00f, 0.00f, 0.00f, 0.00f },
     { "Stutter Only",                 0,  1,  0,  0,  0,  0,  0,  2,   0.00f, 1.0f, 0.00f, 0.00f, 0.00f, 0.00f },
     { "Riser Only",                   0,  0,  1,  0,  0,  1,  1,  3,   0.00f, 0.0f, 1.00f, 0.00f, 0.00f, 0.50f },
     { "Space Throw Only",             0,  0,  0,  0,  0,  5,  1,  2,   0.00f, 0.0f, 0.00f, 0.00f, 0.00f, 0.80f },
-    { "Impact Only",                  0,  0,  0,  2,  0,  0,  0,  1,   0.00f, 0.0f, 0.00f, 1.00f, 0.00f, 0.00f },
+    { "Impact Only",                  0,  0,  0,  2,  0,  0,  0,  2,   0.00f, 0.0f, 0.00f, 1.00f, 0.00f, 0.00f },
 };
+
+inline constexpr int kNumPresets = (int) (sizeof (kPresets) / sizeof (kPresets[0]));
+static_assert (kNumPresets == 60, "update the README and the preset ranges when adding presets");
