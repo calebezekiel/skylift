@@ -4,15 +4,6 @@
 
 namespace
 {
-    // Transparent below 0.95, smoothly limits peaks above it
-    inline float softLimit (float v)
-    {
-        const float a = std::abs (v);
-        if (a <= 0.95f) return v;
-        const float limited = 0.95f + std::tanh ((a - 0.95f) / 0.05f) * 0.05f;
-        return v < 0.f ? -limited : limited;
-    }
-
     // Swoosh versions: noise level and filter sweep, plus one or two rising sine tones
     struct SwooshDef { float noiseGain, noiseLo, noiseHi; bool noiseHp; float sineGain, sineLo, sineHi, sine2Gain; };
     const SwooshDef kSwoosh[6] =
@@ -273,6 +264,25 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     manualSm.reset (sr, 0.02);
     manualSm.setCurrentAndTargetValue (0.f);
     stutMixSm.reset (sr, 0.005);
+
+    // output stage: 1.5 ms lookahead limiter + bypass crossfade
+    la = juce::jmax (1, (int) std::lround (0.0015 * sr));
+    for (int c = 0; c < kMaxCh; ++c)
+    {
+        dDry[c].assign ((size_t) la, 0.f);
+        dWet[c].assign ((size_t) la, 0.f);
+    }
+    dPos = 0;
+    qVal.assign ((size_t) la + 2, 1.f);
+    qIdx.assign ((size_t) la + 2, 0);
+    boxBuf.assign ((size_t) la, 1.f);
+    relCoef = 1.f - std::exp (-1.f / (0.08f * (float) sr)); // 80 ms release
+    sampleIdx = 0;
+    resetLimiter();
+    activeSm.reset (sr, 0.01);
+    activeSm.setCurrentAndTargetValue (0.f);
+    bypassed.store (true);
+    setLatencySamples (la);
     stutMixSm.setCurrentAndTargetValue (0.f);
 
     autoFrac = 0.0; autoActive = false; dropLatched = false;
@@ -291,6 +301,15 @@ bool SkyliftProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
         return false;
     return out == layouts.getMainInputChannelSet();
+}
+
+void SkyliftProcessor::resetLimiter()
+{
+    qHead = 0; qCount = 0;
+    std::fill (boxBuf.begin(), boxBuf.end(), 1.f);
+    boxPos = 0;
+    boxSum = (double) la;
+    limG = 1.f;
 }
 
 // Silence the dry signal for gapSamples, then fire the impact (immediately if gapSamples is 0)
@@ -454,6 +473,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     float b = lastBuild;
     float filtAmt = 0.f, riserGain = 0.f, sweepFreq = 300.f;
     float revWet = 0.f, echoWet = 0.f, echoFb = 0.3f, width = 1.f;
+    float blkMinG = 1.f;
     snNoiseF.setType (snType == 3 ? juce::dsp::StateVariableTPTFilterType::bandpass
                                   : juce::dsp::StateVariableTPTFilterType::highpass);
     float blkPeak = 0.f, blkLow = 0.f, blkHigh = 0.f;
@@ -550,6 +570,26 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             blkLow  = juce::jmax (blkLow,  std::abs (lowState));
             blkHigh = juce::jmax (blkHigh, std::abs (mono - lowState));
         }
+
+        // ---- idle? then true bypass, and skip all the effect processing (saves CPU) ----
+        const bool busy = autoActive || b > 1.0e-6f || stage > 0 || stutMixSm.getCurrentValue() > 1.0e-5f
+                          || gapRemaining > 0 || impactActive || snT < 1.0;
+        activeSm.setTargetValue (busy ? 1.f : 0.f);
+        if (! busy && ! activeSm.isSmoothing())
+        {
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float delayed = dDry[c][(size_t) dPos];
+                dDry[c][(size_t) dPos] = in[c];
+                dWet[c][(size_t) dPos] = in[c]; // so a fade-in starts from the real signal
+                d[c][s] = delayed;
+            }
+            dPos = (dPos + 1) % la;
+            ++sampleIdx;
+            if (! wasIdle) { resetLimiter(); wasIdle = true; }
+            continue;
+        }
+        wasIdle = false;
 
         // ---- beat repeat, locked to the grid ----
         // Steps follow the build's time position (not the curve), so the repeat starts on the
@@ -748,7 +788,8 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 case 5: y = lpf.processSample (c, hpf.processSample (c, x[c])); break;
                 default: break;
             }
-            const float noise = noiseF.processSample (c, rng.nextFloat() * 2.f - 1.f) * riserGain * sw.noiseGain;
+            const float noise = (riserGain > 0.f && sw.noiseGain > 0.f)
+                ? noiseF.processSample (c, rng.nextFloat() * 2.f - 1.f) * riserGain * sw.noiseGain : 0.f;
             out[c] = y + noise + tones + snOut;
         }
 
@@ -825,9 +866,53 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 impactActive = false;
         }
 
-        for (int c = 0; c < numCh; ++c)
-            d[c][s] = softLimit (out[c]);
+        // ---- output stage: lookahead peak limiter, then crossfade with the untouched input ----
+        // The gain needed for this sample goes into a sliding minimum over the lookahead window,
+        // which is then averaged over the same window. That gain is always at or below what the
+        // delayed sample needs, so the output never passes the ceiling, and it moves smoothly
+        // (no clipping, no clicks). Release is 80 ms.
+        {
+            float pk = 0.f;
+            for (int c = 0; c < numCh; ++c)
+                pk = juce::jmax (pk, std::abs (out[c]));
+            const float req = pk > kCeiling ? kCeiling / pk : 1.f;
+
+            const int cap = (int) qVal.size();
+            while (qCount > 0 && qVal[(size_t) ((qHead + qCount - 1) % cap)] >= req)
+                --qCount;
+            const int back = (qHead + qCount) % cap;
+            qVal[(size_t) back] = req;
+            qIdx[(size_t) back] = sampleIdx;
+            ++qCount;
+            while (qIdx[(size_t) qHead] < sampleIdx - la)
+            {
+                qHead = (qHead + 1) % cap;
+                --qCount;
+            }
+            const float hold = qVal[(size_t) qHead];
+
+            boxSum += (double) hold - (double) boxBuf[(size_t) boxPos];
+            boxBuf[(size_t) boxPos] = hold;
+            boxPos = (boxPos + 1) % la;
+            const float box = juce::jmin (1.f, (float) (boxSum / (double) la));
+            limG = juce::jmin (box, limG + (1.f - limG) * relCoef);
+            blkMinG = juce::jmin (blkMinG, limG);
+
+            const float m = activeSm.getNextValue();
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float dryD = dDry[c][(size_t) dPos];
+                const float wetD = juce::jlimit (-kCeiling, kCeiling, dWet[c][(size_t) dPos] * limG);
+                dDry[c][(size_t) dPos] = in[c];
+                dWet[c][(size_t) dPos] = out[c];
+                d[c][s] = m >= 1.f ? wetD : dryD + (wetD - dryD) * m;
+            }
+            dPos = (dPos + 1) % la;
+            ++sampleIdx;
+        }
     }
+    limiterMinGain.store (blkMinG);
+    bypassed.store (! activeSm.isSmoothing() && activeSm.getCurrentValue() <= 0.f);
 
     lastBuild = b;
     expectedPpq = ppq0 + n * pps;

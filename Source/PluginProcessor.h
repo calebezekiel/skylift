@@ -117,5 +117,30 @@ private:
 
     void startDrop (int iType, int gapSamples);
 
+    // ---- output stage (built for the master bus) ----
+    // When nothing is building, dropping or ringing out, the plugin is a true bypass: the output
+    // is the input, sample for sample (only delayed by the limiter's lookahead, which the host
+    // compensates), and the effect processing is skipped to save CPU. While it is active, a
+    // lookahead peak limiter keeps the output at or below -0.3 dBFS without clipping.
+public:
+    static constexpr float kCeiling = 0.96605f;      // -0.3 dBFS
+    std::atomic<float> limiterMinGain { 1.f };       // lowest limiter gain in the last block (for tests)
+    std::atomic<bool>  bypassed { true };            // true while the plugin is passing audio untouched
+private:
+    int la = 1;                                      // lookahead in samples (1.5 ms)
+    std::vector<float> dDry[kMaxCh], dWet[kMaxCh];   // la-sample delay lines
+    int dPos = 0;
+    std::vector<float> qVal;                         // sliding minimum of the needed gain (monotonic queue)
+    std::vector<juce::int64> qIdx;
+    int qHead = 0, qCount = 0;
+    std::vector<float> boxBuf;                       // moving average of that minimum
+    int boxPos = 0;
+    double boxSum = 0.0;
+    float limG = 1.f, relCoef = 0.f;
+    juce::int64 sampleIdx = 0;
+    bool wasIdle = true;
+    juce::SmoothedValue<float> activeSm;             // 0 = bypass, 1 = effect (10 ms crossfade)
+    void resetLimiter();
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkyliftProcessor)
 };

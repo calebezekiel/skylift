@@ -111,7 +111,8 @@ namespace
         int drops0 = proc->dropCount.load(), snares0 = proc->snareHits.load();
         double firstStage = -1.0, firstSnare = -1.0, dropAt = -1.0;
         float peak = 0.f, maxShown = 0.f, dryPeak = 0.f, buildPeak = 0.f;
-        long limited = 0, buildSamples = 0;
+        float minGain = 1.f;
+        double cpuSeconds = 0.0;
         bool bad = false;
         std::vector<double> snareTimes;
 
@@ -130,7 +131,10 @@ namespace
             const bool inBuild = head.ppq >= startPpq && head.ppq < dropPpq;
             if (head.ppq < startPpq)
                 dryPeak = std::max (dryPeak, buf.getMagnitude (0, n));
+            const auto t0 = juce::Time::getHighResolutionTicks();
             proc->processBlock (buf, midi);
+            cpuSeconds += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+            minGain = std::min (minGain, proc->limiterMinGain.load());
 
             const double blkEnd = (pos + n) / kSpb;
             for (int c = 0; c < 2; ++c)
@@ -142,8 +146,6 @@ namespace
                     if (inBuild)
                     {
                         buildPeak = std::max (buildPeak, std::abs (v));
-                        ++buildSamples;
-                        if (std::abs (v) > 0.95f) ++limited; // in the soft limiter
                     }
                 }
             if (capture != nullptr)
@@ -166,7 +168,8 @@ namespace
         const double blockBeats = kBlock / kSpb + 1.0e-6;
 
         if (bad) res.fail ("NaN/inf in output");
-        if (peak > 1.0f) res.fail ("peak " + juce::String (peak, 3) + " above 1.0");
+        if (peak > SkyliftProcessor::kCeiling + 1.0e-5f)
+            res.fail ("output peaked at " + juce::String (juce::Decibels::gainToDecibels (peak), 2) + " dBFS (ceiling -0.3)");
 
         if (stopAtFraction > 1.0)
         {
@@ -209,13 +212,76 @@ namespace
             }
         }
 
-        const double limPct = buildSamples > 0 ? 100.0 * (double) limited / (double) buildSamples : 0.0;
-        if (limPct > 2.0) res.fail ("limiter working on " + juce::String (limPct, 1) + "% of the build");
         res.notes << "dry peak " << juce::String (dryPeak, 2) << ", build peak " << juce::String (buildPeak, 2)
                   << " (" << juce::String (juce::Decibels::gainToDecibels (buildPeak / juce::jmax (1.0e-6f, dryPeak)), 1) << " dB)"
-                  << ", limiter " << juce::String (limPct, 2) << "%";
+                  << ", limiter max " << juce::String (-juce::Decibels::gainToDecibels (minGain), 1) << " dB"
+                  << ", CPU " << juce::String (100.0 * cpuSeconds / (total / kRate), 2) << "%";
         if (firstStage >= 0) res.notes << ", repeat from beat " << juce::String (firstStage - startPpq, 2);
         if (dropAt >= 0) res.notes << ", drop at bar " << juce::String (dropAt / 4.0 + 1.0, 2);
+        return res;
+    }
+
+    // Idle on a loud master: with nothing pressed, the output must be the input, bit for bit,
+    // delayed only by the latency the plugin reports to the host. Also measures idle CPU.
+    // Then it runs a build and checks that once the drop has rung out, it is bit-exact again.
+    Result checkTransparency()
+    {
+        Result res;
+        SkyliftProcessor proc;
+        TestHead head;
+        proc.setPlayHead (&head);
+        proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+        proc.prepareToPlay (kRate, kBlock);
+        const int lat = proc.getLatencySamples();
+
+        gInputGain = 0.9f;
+        const int total = (int) (24.0 * 4.0 * kSpb); // 24 bars: 8 idle, an 8-bar build, then 8 after
+        juce::AudioBuffer<float> in (2, total), out (2, total);
+        makeLoop (in, 0);
+        gInputGain = 0.5f;
+        out.makeCopyOf (in);
+
+        juce::AudioBuffer<float> buf (2, kBlock);
+        juce::MidiBuffer midi;
+        double idleCpu = 0.0;
+        int idleSamples = 0;
+        for (int pos = 0; pos < total; pos += kBlock)
+        {
+            const int n = std::min (kBlock, total - pos);
+            buf.setSize (2, n, false, false, true);
+            for (int c = 0; c < 2; ++c) buf.copyFrom (c, 0, out, c, pos, n);
+            head.ppq = pos / kSpb;
+            if (pos <= (int) (30.0 * kSpb) && pos + n > (int) (30.0 * kSpb)) // press in bar 8, builds bars 9-16
+            {
+                auto* a = proc.apvts.getParameter ("autoStart");
+                a->setValueNotifyingHost (1.f);
+            }
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            proc.processBlock (buf, midi);
+            if (head.ppq < 28.0)
+            {
+                idleCpu += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+                idleSamples += n;
+            }
+            for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, buf, c, 0, n);
+        }
+        proc.setPlayHead (nullptr);
+
+        auto maxDiff = [&] (int from, int to)
+        {
+            float m = 0.f;
+            for (int c = 0; c < 2; ++c)
+                for (int s = juce::jmax (lat, from); s < to; ++s)
+                    m = std::max (m, std::abs (out.getSample (c, s) - in.getSample (c, s - lat)));
+            return m;
+        };
+        const float before = maxDiff (0, (int) (32.0 * kSpb));                    // bars 1-8, idle
+        const float after  = maxDiff ((int) (80.0 * kSpb), total);                // bars 21-24, after the drop rang out
+        if (before != 0.f) res.fail ("idle output differs from input by " + juce::String (before, 8));
+        if (after != 0.f)  res.fail ("output after the drop differs from input by " + juce::String (after, 8));
+        res.notes << "latency " << lat << " samples (" << juce::String (1000.0 * lat / kRate, 2) << " ms)"
+                  << ", idle diff " << juce::String (before, 8) << ", after-drop diff " << juce::String (after, 8)
+                  << ", idle CPU " << juce::String (100.0 * idleCpu / juce::jmax (1.0, idleSamples / kRate), 3) << "%";
         return res;
     }
 
@@ -259,6 +325,13 @@ int main (int argc, char** argv)
         if (preview)
             writeWav (outDir.getChildFile ("previews").getChildFile (juce::String (i + 1).paddedLeft ('0', 2) + " "
                                                                       + kPresets[i].name + ".wav"), audio);
+    }
+    {
+        auto t = checkTransparency();
+        const auto line = juce::String ("TRANSPARENCY (idle, loud master)  ") + (t.ok ? "OK    " : "FAIL  ") + t.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << "\n" << line << "\n";
+        if (! t.ok) ++failures;
     }
     report << "\n" << (failures == 0 ? "ALL PRESETS PASSED" : juce::String (failures) + " PRESET(S) FAILED") << "\n";
     outDir.getChildFile ("report.txt").replaceWithText (report);

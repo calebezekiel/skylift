@@ -267,26 +267,46 @@ void SkyliftEditor::timerCallback()
     lastOnsets = onsets;
     lastDrops = drops;
 
-    portal.step (dt, b, juce::jlimit (0.f, 1.f, inL * 1.6f), inL > 0.012f, onset, dropped);
+    // Save CPU: when Skylift is idle and no audio is coming in, the sparkles drift at 10 fps
+    // instead of 30 (any hit, drop or build brings full speed back at once).
+    const bool driving = proc.autoDriving.load();
+    const bool quiet = proc.bypassed.load() && inL < 0.012f && ! driving && st == 0 && ! onset && ! dropped;
+    portalDt += dt;
+    if (! quiet || ++quietTicks >= 3)
+    {
+        portal.step (portalDt, b, juce::jlimit (0.f, 1.f, inL * 1.6f), inL > 0.012f, onset, dropped);
+        portalDt = 0.f;
+        quietTicks = 0;
+    }
 
-    // pulse the buttons while armed / building
+    // pulse the buttons while armed / building (repaint only when their glow changes)
     const float pulse = 0.5f + 0.5f * std::sin ((float) blink * 0.45f);
     const float startLit = st == 1 ? pulse : (st == 2 || st == 3) ? 1.f : 0.f;
     const float dropLit  = st == 4 ? pulse : (st == 3 ? 0.6f * pulse + 0.4f : 0.f);
-    startBtn.getProperties().set ("lit", (double) startLit);
-    dropBtn.getProperties().set  ("lit", (double) dropLit);
-    startBtn.repaint();
-    dropBtn.repaint();
+    if (std::abs (startLit - lastStartLit) > 0.01f)
+    {
+        startBtn.getProperties().set ("lit", (double) startLit);
+        startBtn.repaint();
+        lastStartLit = startLit;
+    }
+    if (std::abs (dropLit - lastDropLit) > 0.01f)
+    {
+        dropBtn.getProperties().set ("lit", (double) dropLit);
+        dropBtn.repaint();
+        lastDropLit = dropLit;
+    }
 
     // While Auto Build drives the level, the big ring shows that level; otherwise it shows the
     // manual Build knob (so turning the knob still moves the ring even when audio is stopped).
-    const bool driving = proc.autoDriving.load();
     if (driving)
         build.getProperties().set ("shown", (double) b);
     else
         build.getProperties().remove ("shown");
-    if (driving || driving != wasDriving)
+    if ((driving && std::abs (b - shownLevel) > 0.001f) || driving != wasDriving)
+    {
         build.repaint();
+        shownLevel = b;
+    }
     wasDriving = driving;
 
     if (std::abs (b - level) > 0.002f || st != state || sy != synced)

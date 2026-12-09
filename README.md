@@ -52,6 +52,13 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 - Every effect has its own dropdown so you can mix and match after loading a preset.
 - Map the Preset dropdown to a MIDI knob in Ableton (Cmd+M) to flip through presets live.
 
+## Made for the master bus
+
+- **Transparent when idle.** When nothing is building, dropping or ringing out, Skylift passes your audio through untouched, bit for bit, and skips its effect processing, so it costs almost no CPU. It fades smoothly in and out of the effect.
+- **Never peaks.** While it is working, a lookahead peak limiter keeps the output at or below -0.3 dBFS without clipping or distortion.
+- It reports 1.5 ms of latency for that lookahead; your DAW compensates for it automatically.
+- The sparkle display slows down when Skylift is idle and quiet, to save CPU while the window is open.
+
 ## Controls
 
 - **BUILD**: the macro ring. 0 = clean, 1 = full build. During AUTO BUILD the ring and percentage climb with the build and show 100% at the drop.

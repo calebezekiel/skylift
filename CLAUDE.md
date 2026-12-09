@@ -27,6 +27,12 @@ The Mac package is unsigned: tell the user to right-click it and choose Open.
 - The Mac job runs on `macos-15-intel` because the arm64 `macos-latest` pool repeatedly failed to pick up jobs. It still builds a universal plugin.
 - Plugin IDs (must not change once users have projects): manufacturer `Sklb`, plugin `Skl1`.
 
+## Master-bus rules (keep these when changing the DSP)
+
+- Idle must stay a true bypass: output == input delayed by the reported latency, bit for bit. The `check` job tests this (TRANSPARENCY line in report.txt).
+- Output must never exceed -0.3 dBFS while active (lookahead limiter in the output stage). The check fails any preset that does, on a normal and a loud master.
+- Keep CPU low: idle skips all effect processing; only run the parts the current settings use.
+
 ## Known limits (be honest about these)
 
 - Not tested inside a real DAW. The engine was tested headlessly against a simulated host and the UI was rendered offscreen.

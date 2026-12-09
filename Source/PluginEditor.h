@@ -44,6 +44,8 @@ private:
     int state = 0;
     bool synced = false;
     bool wasDriving = false;
+    float portalDt = 0.f, lastStartLit = -1.f, lastDropLit = -1.f, shownLevel = -1.f;
+    int quietTicks = 0;
     int lastOnsets = 0, lastDrops = 0;
     double lastTick = 0.0;
     int blink = 0;
