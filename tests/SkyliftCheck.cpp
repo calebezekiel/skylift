@@ -58,6 +58,7 @@ namespace
             for (double f : { 55.0, 220.0, 261.6, 329.6 })
                 v += (float) std::sin (juce::MathConstants<double>::twoPi * f * t) * (f < 100.0 ? 0.12f : 0.05f);
 
+            v *= 0.5f; // a mixed track peaking around -6 dBFS, like a real music bus
             buf.setSample (0, s, v);
             buf.setSample (1, s, v * 0.97f);
         }
@@ -107,7 +108,8 @@ namespace
         bool pressed = false;
         int drops0 = proc->dropCount.load(), snares0 = proc->snareHits.load();
         double firstStage = -1.0, firstSnare = -1.0, dropAt = -1.0;
-        float peak = 0.f, maxShown = 0.f;
+        float peak = 0.f, maxShown = 0.f, dryPeak = 0.f, buildPeak = 0.f;
+        long limited = 0, buildSamples = 0;
         bool bad = false;
         std::vector<double> snareTimes;
 
@@ -123,6 +125,9 @@ namespace
                 a->setValueNotifyingHost (a->getValue() > 0.5f ? 0.f : 1.f);
                 pressed = true;
             }
+            const bool inBuild = head.ppq >= startPpq && head.ppq < dropPpq;
+            if (head.ppq < startPpq)
+                dryPeak = std::max (dryPeak, buf.getMagnitude (0, n));
             proc->processBlock (buf, midi);
 
             const double blkEnd = (pos + n) / kSpb;
@@ -132,6 +137,12 @@ namespace
                     const float v = buf.getSample (c, s);
                     if (! std::isfinite (v)) bad = true;
                     peak = std::max (peak, std::abs (v));
+                    if (inBuild)
+                    {
+                        buildPeak = std::max (buildPeak, std::abs (v));
+                        ++buildSamples;
+                        if (std::abs (v) > 0.95f) ++limited; // in the soft limiter
+                    }
                 }
             if (capture != nullptr)
                 for (int c = 0; c < 2; ++c)
@@ -196,7 +207,11 @@ namespace
             }
         }
 
-        res.notes << "peak " << juce::String (peak, 2);
+        const double limPct = buildSamples > 0 ? 100.0 * (double) limited / (double) buildSamples : 0.0;
+        if (limPct > 2.0) res.fail ("limiter working on " + juce::String (limPct, 1) + "% of the build");
+        res.notes << "dry peak " << juce::String (dryPeak, 2) << ", build peak " << juce::String (buildPeak, 2)
+                  << " (" << juce::String (juce::Decibels::gainToDecibels (buildPeak / juce::jmax (1.0e-6f, dryPeak)), 1) << " dB)"
+                  << ", limiter " << juce::String (limPct, 2) << "%";
         if (firstStage >= 0) res.notes << ", repeat from beat " << juce::String (firstStage - startPpq, 2);
         if (dropAt >= 0) res.notes << ", drop at bar " << juce::String (dropAt / 4.0 + 1.0, 2);
         return res;
