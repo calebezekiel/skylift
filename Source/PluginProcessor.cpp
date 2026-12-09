@@ -27,7 +27,7 @@ namespace
         { 0.85f, 150.f, 45.f, 10.f, 2.8f, 2.5f, 0.6f, 0.45f, 1.8f, 0.35f, 0.5f }, // Boom + crash
         { 0.30f, 120.f, 55.f, 12.f, 5.0f, 1.5f, 0.5f, 0.65f, 1.3f, 0.45f, 0.4f }, // Crash
         { 0.95f, 220.f, 50.f, 28.f, 6.0f, 4.0f, 1.0f, 0.25f, 4.5f, 0.20f, 0.6f }, // Punch
-        { 1.00f, 110.f, 30.f,  4.f, 1.3f, 2.2f, 0.5f, 0.18f, 2.5f, 0.30f, 0.5f }, // Deep drop
+        { 0.80f, 110.f, 30.f,  4.f, 1.3f, 1.8f, 0.5f, 0.18f, 2.5f, 0.30f, 0.55f }, // Deep drop
     };
     constexpr float kImpactLevel = 0.75f; // leaves headroom on a loud master
 
