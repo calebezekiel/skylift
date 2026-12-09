@@ -40,6 +40,10 @@ public:
         const float R = jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
         const bool big = (bool) s.getProperties().getWithDefault ("big", false);
         const Colour accent = s.findColour (Slider::rotarySliderFillColourId);
+        // The big Build ring shows the level the plugin is really at (set by the editor),
+        // so it climbs during Auto Build even though the manual Build knob is not moving.
+        if (big && s.getProperties().contains ("shown"))
+            pos = jlimit (0.f, 1.f, (float) (double) s.getProperties()["shown"]);
         const float angle = startAngle + pos * (endAngle - startAngle);
 
         if (big)
@@ -94,7 +98,7 @@ public:
             g.setFont (lab);
             drawShadowed ("BUILD", Rectangle<float> (c.x - R * 0.5f, c.y - R * 0.46f, R, R * 0.12f), col (TC::muted));
             g.setFont (Font (FontOptions (R * 0.42f, Font::bold)));
-            drawShadowed (String (roundToInt ((float) s.getValue() * 100.f)) + "%",
+            drawShadowed (String (roundToInt (pos * 100.f)) + "%",
                           Rectangle<float> (c.x - R * 0.6f, c.y - R * 0.34f, R * 1.2f, R * 0.6f), col (TC::text2));
             return;
         }

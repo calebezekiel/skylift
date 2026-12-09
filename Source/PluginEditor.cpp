@@ -268,6 +268,17 @@ void SkyliftEditor::timerCallback()
     startBtn.repaint();
     dropBtn.repaint();
 
+    // While Auto Build drives the level, the big ring shows that level; otherwise it shows the
+    // manual Build knob (so turning the knob still moves the ring even when audio is stopped).
+    const bool driving = proc.autoDriving.load();
+    if (driving)
+        build.getProperties().set ("shown", (double) b);
+    else
+        build.getProperties().remove ("shown");
+    if (driving || driving != wasDriving)
+        build.repaint();
+    wasDriving = driving;
+
     if (std::abs (b - level) > 0.002f || st != state || sy != synced)
     {
         level = b; state = st; synced = sy;

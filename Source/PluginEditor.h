@@ -43,6 +43,7 @@ private:
     float level = 0.f;
     int state = 0;
     bool synced = false;
+    bool wasDriving = false;
     int lastOnsets = 0, lastDrops = 0;
     double lastTick = 0.0;
     int blink = 0;

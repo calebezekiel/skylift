@@ -184,7 +184,9 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         hist[c].assign ((size_t) histSize, 0.f);
         stut[c].assign ((size_t) histSize, 0.f);
     }
-    writePos = 0; sliceLen = 0; stutPos = 0; stage = 0; lastRepeatMode = -1;
+    writePos = 0; sliceLen = 0; stutPos = 0; stage = 0; lastRepeatMode = -1; captureLen = 0;
+    autoDropGap = false;
+    autoDriving.store (false);
 
     juce::dsp::ProcessSpec spec { sr, (juce::uint32) samplesPerBlock, (juce::uint32) kMaxCh };
     hpf.prepare (spec);     hpf.setType (juce::dsp::StateVariableTPTFilterType::highpass);
@@ -443,6 +445,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 startDrop (iType, iType == 0 ? 0 : gap);
                 if (iType == 0)
                     gapRemaining = gap; // keep the cut even with the impact switched off
+                autoDropGap = gapRemaining > 0; // the display holds 100% until the impact
             }
         }
         else
@@ -487,12 +490,21 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         {
             if (stutLine) // wait for the next slice boundary so the loop starts on the grid
             {
+                const int want = juce::jlimit (32, histSize - 1, (int) std::lround (spb * stutUnit) + 2);
+                if (stage == 0 || want > captureLen)
+                {
+                    // Grab the phrase once, when the repeats start. Take enough for the longest
+                    // step of this style, so every later (shorter) step cuts up the SAME phrase
+                    // from its start instead of grabbing new audio.
+                    const int longest = (int) std::lround (spb * beatsFor (rMode, 1)) + 2;
+                    captureLen = juce::jlimit (32, histSize - 1, juce::jmax (want, longest));
+                    for (int c = 0; c < numCh; ++c)
+                        for (int i = 0; i < captureLen; ++i)
+                            stut[c][(size_t) i] =
+                                hist[c][(size_t) ((((writePos - captureLen + i) % histSize) + histSize) % histSize)];
+                }
                 stage = wantStage;
-                sliceLen = juce::jlimit (32, histSize - 1, (int) std::lround (spb * stutUnit) + 2);
-                for (int c = 0; c < numCh; ++c)
-                    for (int i = 0; i < sliceLen; ++i)
-                        stut[c][(size_t) i] =
-                            hist[c][(size_t) ((((writePos - sliceLen + i) % histSize) + histSize) % histSize)];
+                sliceLen = juce::jmin (want, captureLen);
                 stutPos = 0;
             }
         }
@@ -620,7 +632,10 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     lastBuild = b;
     expectedPpq = ppq0 + n * pps;
     freePpq = expectedPpq;
-    buildLevel.store (b);
+    if (gapRemaining == 0)
+        autoDropGap = false;
+    buildLevel.store (autoDropGap ? 1.f : b);
+    autoDriving.store (autoActive || autoDropGap);
 
     // status for the display
     int st = 0;

@@ -51,6 +51,7 @@ public:
     std::atomic<int>   dropCount { 0 };      // increments each time the impact fires
     std::atomic<int>   autoState { 0 };      // 0 idle, 1 armed, 2 building, 3 at peak, 4 drop armed
     std::atomic<bool>  hostSynced { false }; // true while the host transport is running and giving beat positions
+    std::atomic<bool>  autoDriving { false }; // true while Auto Build (or its drop cut) sets the build level
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
@@ -73,6 +74,9 @@ private:
     std::vector<float> hist[kMaxCh], stut[kMaxCh];
     int histSize = 0, writePos = 0;
     int sliceLen = 0, stutPos = 0, stage = 0, lastRepeatMode = -1;
+    int captureLen = 0; // length of the phrase grabbed when the repeats started
+
+    bool autoDropGap = false; // the drop cut that Auto Build fired is in progress (meter shows 100%)
 
     // Filters and swoosh noise
     juce::dsp::StateVariableTPTFilter<float> hpf, lpf, bpf, noiseF;

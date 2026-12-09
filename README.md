@@ -30,7 +30,7 @@ The Mac job also runs Apple's `auval` check on the Audio Unit. Open the "Check t
 
 ## Timing and the grid
 
-- Beat Repeat slices are cut on your DAW's beat grid and re-lock to it every slice, so repeats never drift.
+- Beat Repeat slices are cut on your DAW's beat grid and re-lock to it every slice, so repeats never drift. The phrase is grabbed once when the repeats start; each faster step cuts up that same phrase from its start.
 - **Snap** (Off / Beat / Bar, default Bar): AUTO BUILD waits for the next beat or bar line, then runs for the chosen length, so it ends exactly on a bar. DROP cuts the sound a 1/16 note before the next line and the impact lands on it.
 - The status box shows HOST SYNC while your DAW transport is playing. When the transport is stopped, Skylift keeps time with its own clock at the host tempo (FREE CLOCK), so it still works but is not tied to your DAW's bars.
 - Tempo, time signature and bar positions are read from the host (Ableton, Logic, FL Studio, GarageBand all provide them).
@@ -53,7 +53,7 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 
 ## Controls
 
-- **BUILD**: the macro ring. 0 = clean, 1 = full build.
+- **BUILD**: the macro ring. 0 = clean, 1 = full build. During AUTO BUILD the ring and percentage climb with the build and show 100% at the drop.
 - **AUTO BUILD**: runs BUILD from 0 to 1 over the Length you choose (1-64 bars). When it reaches the top it drops by itself: a 1/16-note cut, then the impact on the bar line where the build ends. Hit DROP to drop early.
 - **DROP**: ends the build, short silence, then the impact.
 - **Filter Rise / Beat Repeat / Swoosh / Impact**: how much of each part you hear.
