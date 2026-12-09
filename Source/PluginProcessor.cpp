@@ -1,0 +1,664 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "Presets.h"
+
+namespace
+{
+    // Transparent below 0.95, smoothly limits peaks above it
+    inline float softLimit (float v)
+    {
+        const float a = std::abs (v);
+        if (a <= 0.95f) return v;
+        const float limited = 0.95f + std::tanh ((a - 0.95f) / 0.05f) * 0.05f;
+        return v < 0.f ? -limited : limited;
+    }
+
+    // Swoosh versions: noise level and filter sweep, plus one or two rising sine tones
+    struct SwooshDef { float noiseGain, noiseLo, noiseHi; bool noiseHp; float sineGain, sineLo, sineHi, sine2Gain; };
+    const SwooshDef kSwoosh[6] =
+    {
+        { 0.00f,  300.f,  9000.f, false, 0.00f, 300.f, 2400.f, 0.00f }, // Off
+        { 0.60f,  300.f,  9000.f, false, 0.12f, 300.f, 2400.f, 0.00f }, // Noise riser
+        { 0.70f, 1000.f, 10000.f, true,  0.00f, 300.f, 2400.f, 0.00f }, // White wash
+        { 0.15f,  300.f,  9000.f, false, 0.35f, 250.f, 3000.f, 0.00f }, // Siren
+        { 0.10f,  300.f,  9000.f, false, 0.22f, 250.f, 3000.f, 0.18f }, // Dual siren
+        { 0.35f,   80.f,  2500.f, false, 0.45f,  40.f,  400.f, 0.00f }, // Sub rise
+    };
+
+    // Impact versions: sine drop (f0 down to f1), noise burst, and how fast each fades
+    struct ImpactDef { float boom, f0, f1, fRate, envRate, noise, noiseRate; };
+    const ImpactDef kImpact[6] =
+    {
+        { 0.00f, 125.f, 45.f,  12.f,  5.0f, 0.00f, 20.f }, // Off
+        { 0.90f, 125.f, 45.f,  12.f,  5.0f, 0.00f, 20.f }, // Sub boom
+        { 0.90f, 125.f, 45.f,  12.f,  5.0f, 0.40f, 20.f }, // Boom + crash
+        { 0.20f, 100.f, 55.f,  12.f,  6.0f, 0.60f,  3.f }, // Crash
+        { 0.95f, 180.f, 50.f,  30.f, 11.0f, 0.15f, 60.f }, // Punch
+        { 1.00f,  90.f, 28.f,   5.f,  1.8f, 0.00f, 20.f }, // Deep drop
+    };
+
+    inline float shapeCurve (int c, float b)
+    {
+        switch (c)
+        {
+            case 1:  return b * b;                          // slow start
+            case 2:  return 1.f - (1.f - b) * (1.f - b);    // fast start
+            case 3:  return b * b * (3.f - 2.f * b);        // S-curve
+            default: return b;                              // linear
+        }
+    }
+
+    // Which beat-repeat step is active for a given build position (0 = off)
+    inline int stageFor (int mode, float b)
+    {
+        switch (mode)
+        {
+            case 1: case 2: return b < 0.20f ? 0 : b < 0.45f ? 1 : b < 0.70f ? 2 : b < 0.88f ? 3 : 4;
+            case 3: case 4: case 5: return b < 0.20f ? 0 : 1;
+            case 6: return b < 0.70f ? 0 : b < 0.88f ? 1 : 2;
+            default: return 0;
+        }
+    }
+
+    // Slice length in beats for that step
+    inline double beatsFor (int mode, int stage)
+    {
+        static const double accel[4]   = { 1.0, 0.5, 0.25, 0.125 };
+        static const double triplet[4] = { 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0, 1.0 / 12.0 };
+        const int i = juce::jlimit (0, 3, stage - 1);
+        switch (mode)
+        {
+            case 1:  return accel[i];
+            case 2:  return triplet[i];
+            case 3:  return 0.5;
+            case 4:  return 0.25;
+            case 5:  return 0.125;
+            case 6:  return stage == 1 ? 0.25 : 0.125;
+            default: return 1.0;
+        }
+    }
+}
+
+SkyliftProcessor::SkyliftProcessor()
+    : AudioProcessor (BusesProperties()
+                          .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "STATE", createLayout())
+{
+    apvts.addParameterListener ("preset", this);
+}
+
+SkyliftProcessor::~SkyliftProcessor()
+{
+    cancelPendingUpdate();
+    apvts.removeParameterListener ("preset", this);
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout SkyliftProcessor::createLayout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout l;
+
+    auto amount = [] (const char* id, const char* name, float def)
+    {
+        return std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name,
+                                                      NormalisableRange<float> (0.f, 1.f, 0.001f), def);
+    };
+
+    StringArray presetNames { "Custom" };
+    for (int i = 0; i < 50; ++i)
+        presetNames.add (String (i + 1) + ". " + kPresets[i].name);
+
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "preset", 1 }, "Preset", presetNames, 1));
+
+    l.add (amount ("build",  "Build",       0.0f));
+    l.add (amount ("filter", "Filter Rise", 0.8f));
+    l.add (amount ("repeat", "Beat Repeat", 1.0f));
+    l.add (amount ("riser",  "Swoosh",      0.6f));
+    l.add (amount ("impact", "Impact",      0.6f));
+
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "fType", 1 }, "Filter Type",
+        StringArray { "Off", "High-pass", "High-pass resonant", "Band-pass sweep", "Low-pass close", "Squeeze" }, 1));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "rMode", 1 }, "Repeat Style",
+        StringArray { "Off", "Accelerating", "Triplet accelerating", "Steady 1/8", "Steady 1/16", "Steady 1/32", "Late burst" }, 1));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "sType", 1 }, "Swoosh Type",
+        StringArray { "Off", "Noise riser", "White wash", "Siren", "Dual siren", "Sub rise" }, 1));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "iType", 1 }, "Impact Type",
+        StringArray { "Off", "Sub boom", "Boom + crash", "Crash", "Punch", "Deep drop" }, 2));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "curve", 1 }, "Curve",
+        StringArray { "Linear", "Slow start", "Fast start", "S-curve" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "autoBars", 1 }, "Auto Length",
+        StringArray { "1 bar", "2 bars", "4 bars", "8 bars", "16 bars", "32 bars", "64 bars" }, 3));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "snap", 1 }, "Snap",
+        StringArray { "Off", "Beat", "Bar" }, 2));
+
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "autoStart", 1 }, "Auto Build", false));
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "drop", 1 }, "Drop", false));
+    return l;
+}
+
+void SkyliftProcessor::setParam (const char* id, float plainValue)
+{
+    if (auto* p = apvts.getParameter (id))
+        p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
+}
+
+void SkyliftProcessor::applyPreset (int index)
+{
+    if (index < 0 || index >= 50) return;
+    const auto& p = kPresets[index];
+    setParam ("fType",    (float) p.filt);
+    setParam ("rMode",    (float) p.rep);
+    setParam ("sType",    (float) p.swoosh);
+    setParam ("iType",    (float) p.impact);
+    setParam ("curve",    (float) p.curve);
+    setParam ("autoBars", (float) p.bars);
+    setParam ("filter",   p.fAmt);
+    setParam ("repeat",   p.rAmt);
+    setParam ("riser",    p.sAmt);
+    setParam ("impact",   p.iAmt);
+}
+
+void SkyliftProcessor::parameterChanged (const juce::String& parameterID, float)
+{
+    if (parameterID == "preset")
+        triggerAsyncUpdate(); // may be called from the audio thread, so apply on the message thread
+}
+
+void SkyliftProcessor::handleAsyncUpdate()
+{
+    const int idx = (int) apvts.getRawParameterValue ("preset")->load();
+    if (idx == appliedPreset)
+        return;
+    appliedPreset = idx;
+    if (idx > 0)
+        applyPreset (idx - 1);
+}
+
+void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    sr = sampleRate;
+    histSize = (int) (3.0 * sr);
+    for (int c = 0; c < kMaxCh; ++c)
+    {
+        hist[c].assign ((size_t) histSize, 0.f);
+        stut[c].assign ((size_t) histSize, 0.f);
+    }
+    writePos = 0; sliceLen = 0; stutPos = 0; stage = 0; lastRepeatMode = -1;
+
+    juce::dsp::ProcessSpec spec { sr, (juce::uint32) samplesPerBlock, (juce::uint32) kMaxCh };
+    hpf.prepare (spec);     hpf.setType (juce::dsp::StateVariableTPTFilterType::highpass);
+    lpf.prepare (spec);     lpf.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
+    bpf.prepare (spec);     bpf.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
+    noiseF.prepare (spec);  noiseF.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
+    hpf.setCutoffFrequency (20.f);      hpf.setResonance (0.7f);
+    lpf.setCutoffFrequency (18000.f);   lpf.setResonance (0.7f);
+    bpf.setCutoffFrequency (1000.f);    bpf.setResonance (1.f);
+    noiseF.setCutoffFrequency (300.f);  noiseF.setResonance (1.2f);
+    hpf.reset(); lpf.reset(); bpf.reset(); noiseF.reset();
+
+    manualSm.reset (sr, 0.02);
+    manualSm.setCurrentAndTargetValue (0.f);
+    stutMixSm.reset (sr, 0.005);
+    stutMixSm.setCurrentAndTargetValue (0.f);
+
+    autoFrac = 0.0; autoActive = false; dropLatched = false;
+    startPending = false; dropPending = false;
+    gapRemaining = 0; impactActive = false; impactT = 0.0;
+    impactPhase = 0.0; risePhase = 0.0; risePhase2 = 0.0; lastBuild = 0.f;
+    freePpq = 0.0; havePrev = false; lastSnapUnit = -1.0; lastStutUnit = -1.0;
+    lowState = 0.f; slowPeak = 0.f; smLevel = smLow = smHigh = 0.f; sinceOnset = 0;
+    paramsInit = false;
+    autoState.store (0);
+}
+
+bool SkyliftProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto& out = layouts.getMainOutputChannelSet();
+    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
+        return false;
+    return out == layouts.getMainInputChannelSet();
+}
+
+// Silence the dry signal for gapSamples, then fire the impact (immediately if gapSamples is 0)
+void SkyliftProcessor::startDrop (int iType, int gapSamples)
+{
+    autoActive = false;
+    autoFrac = 0.0;
+    dropLatched = true; // ignore the manual Build knob until it is pulled back down
+    manualSm.setCurrentAndTargetValue (0.f);
+    stutMixSm.setCurrentAndTargetValue (0.f);
+    stage = 0;
+    impactActive = false;
+    impactIdx = iType;
+    gapRemaining = gapSamples;
+    if (gapSamples <= 0 && iType != 0)
+    {
+        impactActive = true;
+        impactT = 0.0;
+        impactPhase = 0.0;
+        dropCount.fetch_add (1);
+    }
+}
+
+void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+
+    const int numCh = juce::jmin (kMaxCh, buffer.getNumChannels());
+    const int n = buffer.getNumSamples();
+    if (numCh == 0 || histSize == 0) return;
+
+    auto get = [this] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
+    const float manualParam = get ("build");
+    const float filterAmt   = get ("filter");
+    const float repeatAmt   = get ("repeat");
+    const float riserAmt    = get ("riser");
+    const float impactAmt   = get ("impact");
+    const int fType     = juce::jlimit (0, 5, (int) get ("fType"));
+    const int rMode     = juce::jlimit (0, 6, (int) get ("rMode"));
+    const int sType     = juce::jlimit (0, 5, (int) get ("sType"));
+    const int iType     = juce::jlimit (0, 5, (int) get ("iType"));
+    const int curveType = juce::jlimit (0, 3, (int) get ("curve"));
+    const int snap      = juce::jlimit (0, 2, (int) get ("snap")); // 0 off, 1 beat, 2 bar
+    static const int kBars[7] = { 1, 2, 4, 8, 16, 32, 64 };
+    const int bars = kBars[juce::jlimit (0, 6, (int) get ("autoBars"))];
+    const float autoVal = get ("autoStart");
+    const float dropVal = get ("drop");
+
+    // ---- host timing: tempo, beat position, time signature, bar start ----
+    double bpm = 128.0, hostPpq = 0.0, lastBarStart = 0.0;
+    bool playing = false, havePpq = false, haveBar = false;
+    int num = 4, den = 4;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            if (auto b = pos->getBpm()) bpm = *b;
+            if (auto ts = pos->getTimeSignature()) { num = ts->numerator; den = ts->denominator; }
+            playing = pos->getIsPlaying();
+            if (auto p = pos->getPpqPosition()) { hostPpq = *p; havePpq = true; }
+            if (auto lb = pos->getPpqPositionOfLastBarStart()) { lastBarStart = *lb; haveBar = true; }
+        }
+    bpm = juce::jlimit (30.0, 300.0, bpm);
+    num = juce::jmax (1, num);
+    den = juce::jmax (1, den);
+    const bool synced = playing && havePpq;
+    hostSynced.store (synced);
+
+    const double barBeats = num * 4.0 / den;            // length of a bar in quarter notes
+    const double spb = juce::jmin (60.0 / bpm * sr, 2.5 * sr); // samples per quarter note
+    const double pps = 1.0 / spb;                       // quarter notes per sample
+    const double ppq0 = synced ? hostPpq : freePpq;     // beat position of sample 0
+    const double gridRef = (synced && haveBar) ? lastBarStart : 0.0;
+
+    // Detect a transport jump (relocate / loop) so we don't mistake it for a grid line
+    const bool jumped = ! havePrev || std::abs (ppq0 - expectedPpq) > 4.0 * pps * n + 1.0e-6;
+    havePrev = true;
+
+    auto gridIdx = [gridRef] (double p, double unit) -> int
+    {
+        const double off = std::fmod (gridRef, unit);
+        return (int) std::floor ((p - off) / unit + 1.0e-9);
+    };
+    auto gridNext = [gridRef] (double p, double unit) -> double
+    {
+        const double off = std::fmod (gridRef, unit);
+        return off + (std::floor ((p - off) / unit + 1.0e-9) + 1.0) * unit;
+    };
+
+    if (! paramsInit)
+    {
+        lastAutoVal = autoVal;
+        lastDropVal = dropVal;
+        paramsInit = true;
+    }
+
+    if (rMode != lastRepeatMode)
+    {
+        lastRepeatMode = rMode;
+        stage = 0;
+        sliceLen = 0;
+        lastStutUnit = -1.0;
+    }
+
+    const double snapUnit = snap == 2 ? barBeats : snap == 1 ? 1.0 : 0.0;
+
+    // AUTO BUILD: any change of the toggle starts a ramp (ignored while one is running or armed,
+    // so a momentary pad that sends press+release only starts it once). With Snap on, it arms
+    // and starts on the next beat/bar line so the build lands exactly on the grid.
+    if (autoVal != lastAutoVal)
+    {
+        lastAutoVal = autoVal;
+        if (! autoActive && ! startPending && ! dropPending)
+        {
+            if (snapUnit > 0.0) startPending = true;
+            else { autoActive = true; autoFrac = 0.0; dropLatched = false; }
+        }
+    }
+
+    // DROP: ignored if nothing is building, so press+release of a pad only fires once.
+    // With Snap on, the dry signal cuts out a 1/16 note before the next line and the impact
+    // hits exactly on it.
+    if (dropVal != lastDropVal)
+    {
+        lastDropVal = dropVal;
+        if (! dropPending && (autoActive || lastBuild > 0.02f))
+        {
+            startPending = false;
+            if (snapUnit > 0.0)
+            {
+                dropPending = true;
+                dropTarget = gridNext (ppq0, snapUnit);
+            }
+            else
+                startDrop (iType, iType == 0 ? 0 : juce::jmax (1, (int) (spb * 0.25)));
+        }
+    }
+
+    if (dropLatched && manualParam < 0.02f)
+        dropLatched = false;
+
+    manualSm.setTargetValue (dropLatched ? 0.f : manualParam);
+
+    const auto& sw = kSwoosh[sType];
+    noiseF.setType (sw.noiseHp ? juce::dsp::StateVariableTPTFilterType::highpass
+                               : juce::dsp::StateVariableTPTFilterType::bandpass);
+
+    const double autoInc = pps / (bars * barBeats);
+    const double twoPi = juce::MathConstants<double>::twoPi;
+    const float maxF = (float) (sr * 0.45);
+    const float lowCoef = 1.f - std::exp (-juce::MathConstants<float>::twoPi * 200.f / (float) sr);
+
+    float* d[kMaxCh] = { nullptr, nullptr };
+    for (int c = 0; c < numCh; ++c)
+        d[c] = buffer.getWritePointer (c);
+
+    float b = lastBuild;
+    float filtAmt = 0.f, riserGain = 0.f, sweepFreq = 300.f;
+    float blkPeak = 0.f, blkLow = 0.f, blkHigh = 0.f;
+
+    for (int s = 0; s < n; ++s)
+    {
+        const double p = ppq0 + s * pps;
+
+        // ---- grid lines for Auto Build / Drop ----
+        bool snapLine = false;
+        if (snapUnit > 0.0)
+        {
+            const int idx = gridIdx (p, snapUnit);
+            if (snapUnit != lastSnapUnit)
+                snapLine = false;
+            else if (idx != lastSnapIdx)
+            {
+                if (s == 0 && jumped)
+                {
+                    // after a jump only count it if we landed right on a line
+                    const double off = std::fmod (gridRef, snapUnit);
+                    const double frac = (p - off) / snapUnit - std::floor ((p - off) / snapUnit + 1.0e-9);
+                    snapLine = frac < pps * 1.5 / snapUnit;
+                }
+                else
+                    snapLine = true;
+            }
+            lastSnapIdx = idx;
+            lastSnapUnit = snapUnit;
+        }
+        else
+            lastSnapUnit = -1.0;
+
+        if (startPending && snapLine)
+        {
+            startPending = false;
+            autoActive = true;
+            autoFrac = 0.0;
+            dropLatched = false;
+        }
+
+        if (dropPending)
+        {
+            const double rem = dropTarget - p; // quarter notes until the line
+            if (rem <= 0.25 + 1.0e-9)
+            {
+                dropPending = false;
+                const int gap = juce::jmax (0, (int) std::lround (rem * spb));
+                startDrop (iType, iType == 0 ? 0 : gap);
+                if (iType == 0)
+                    gapRemaining = gap; // still keep the silence so the cut lands on the line
+            }
+        }
+
+        // ---- current build position (0..1) and its shaped version ----
+        if (autoActive)
+        {
+            autoFrac = juce::jmin (1.0, autoFrac + autoInc);
+            b = (float) autoFrac;
+        }
+        else
+        {
+            b = manualSm.getNextValue();
+        }
+        const float bs = shapeCurve (curveType, juce::jlimit (0.f, 1.f, b));
+
+        // ---- record dry input ----
+        float in[kMaxCh] = { 0.f, 0.f };
+        for (int c = 0; c < numCh; ++c)
+        {
+            in[c] = d[c][s];
+            hist[c][(size_t) writePos] = in[c];
+        }
+        writePos = (writePos + 1) % histSize;
+
+        // ---- input analysis (for the visuals) ----
+        {
+            const float mono = numCh > 1 ? 0.5f * (in[0] + in[1]) : in[0];
+            lowState += lowCoef * (mono - lowState);
+            blkPeak = juce::jmax (blkPeak, std::abs (mono));
+            blkLow  = juce::jmax (blkLow,  std::abs (lowState));
+            blkHigh = juce::jmax (blkHigh, std::abs (mono - lowState));
+        }
+
+        // ---- beat repeat, locked to the grid ----
+        const int wantStage = stageFor (rMode, bs);
+        const int refStage = wantStage > 0 ? wantStage : stage;
+        const double stutUnit = refStage > 0 ? beatsFor (rMode, refStage) : 1.0;
+        bool stutLine = false;
+        {
+            const int idx = gridIdx (p, stutUnit);
+            stutLine = (stutUnit == lastStutUnit) && idx != lastStutIdx;
+            lastStutIdx = idx;
+            lastStutUnit = stutUnit;
+        }
+
+        if (wantStage == 0)
+            stage = 0; // mix fades out below
+        else if (wantStage != stage)
+        {
+            if (stutLine) // wait for the next slice boundary so the loop starts on the grid
+            {
+                stage = wantStage;
+                sliceLen = juce::jlimit (32, histSize - 1, (int) std::lround (spb * stutUnit) + 2);
+                for (int c = 0; c < numCh; ++c)
+                    for (int i = 0; i < sliceLen; ++i)
+                        stut[c][(size_t) i] =
+                            hist[c][(size_t) ((((writePos - sliceLen + i) % histSize) + histSize) % histSize)];
+                stutPos = 0;
+            }
+        }
+        else if (stutLine && sliceLen > 0)
+            stutPos = 0; // re-lock every slice so it can never drift off the grid
+
+        stutMixSm.setTargetValue (stage > 0 ? repeatAmt : 0.f);
+        const float mixAmt = stutMixSm.getNextValue();
+        const bool stutActive = sliceLen > 0 && (stage > 0 || mixAmt > 1.0e-4f);
+
+        float stutGain = 1.f;
+        if (stutActive)
+        {
+            const int fade = juce::jmax (1, juce::jmin (16, sliceLen / 8));
+            stutGain = juce::jmin (1.f, (float) juce::jmin (stutPos, sliceLen - 1 - stutPos) / (float) fade);
+        }
+
+        float x[kMaxCh] = { 0.f, 0.f };
+        for (int c = 0; c < numCh; ++c)
+        {
+            const float st = stutActive ? stut[c][(size_t) stutPos] * stutGain : 0.f;
+            x[c] = in[c] * (1.f - mixAmt) + st * mixAmt;
+        }
+        if (stutActive && ++stutPos >= sliceLen)
+            stutPos = 0;
+
+        // ---- control-rate updates (every 32 samples) ----
+        if ((s & 31) == 0)
+        {
+            filtAmt = filterAmt * std::pow (bs, 1.3f);
+            switch (fType)
+            {
+                case 1:
+                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (400.f, filtAmt), maxF));
+                    hpf.setResonance (0.7f + 1.8f * filtAmt);
+                    break;
+                case 2:
+                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (400.f, filtAmt), maxF));
+                    hpf.setResonance (1.2f + 3.5f * filtAmt);
+                    break;
+                case 3:
+                    bpf.setCutoffFrequency (juce::jmin (150.f * std::pow (60.f, filtAmt), maxF));
+                    bpf.setResonance (1.f + 2.f * filtAmt);
+                    break;
+                case 4:
+                    lpf.setCutoffFrequency (juce::jmax (150.f, juce::jmin (20000.f * std::pow (0.015f, filtAmt), maxF)));
+                    lpf.setResonance (0.7f + 1.2f * filtAmt);
+                    break;
+                case 5:
+                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (150.f, filtAmt), maxF));
+                    hpf.setResonance (0.8f + filtAmt);
+                    lpf.setCutoffFrequency (juce::jmax (150.f, juce::jmin (20000.f * std::pow (0.3f, filtAmt), maxF)));
+                    lpf.setResonance (0.8f + filtAmt);
+                    break;
+                default: break;
+            }
+
+            riserGain = riserAmt * bs * bs;
+            noiseF.setCutoffFrequency (juce::jmin (sw.noiseLo * std::pow (sw.noiseHi / sw.noiseLo, bs), maxF));
+            sweepFreq = sw.sineLo * std::pow (sw.sineHi / sw.sineLo, bs);
+        }
+
+        // ---- swoosh tones ----
+        risePhase  += twoPi * (double) sweepFreq / sr;
+        risePhase2 += twoPi * (double) sweepFreq * 1.5 / sr;
+        if (risePhase  > twoPi) risePhase  -= twoPi;
+        if (risePhase2 > twoPi) risePhase2 -= twoPi;
+        const float tones = (std::sin ((float) risePhase) * sw.sineGain
+                             + std::sin ((float) risePhase2) * sw.sine2Gain) * riserGain;
+
+        float out[kMaxCh] = { 0.f, 0.f };
+        for (int c = 0; c < numCh; ++c)
+        {
+            float y = x[c];
+            switch (fType)
+            {
+                case 1: case 2: y = hpf.processSample (c, x[c]); break;
+                case 3:
+                {
+                    const float bp = bpf.processSample (c, x[c]);
+                    y = x[c] * (1.f - filtAmt) + bp * filtAmt * 2.f;
+                    break;
+                }
+                case 4: y = lpf.processSample (c, x[c]); break;
+                case 5: y = lpf.processSample (c, hpf.processSample (c, x[c])); break;
+                default: break;
+            }
+            const float noise = noiseF.processSample (c, rng.nextFloat() * 2.f - 1.f) * riserGain * sw.noiseGain;
+            out[c] = y + noise + tones;
+        }
+
+        // ---- drop: silent gap, then the impact ----
+        if (gapRemaining > 0)
+        {
+            for (int c = 0; c < numCh; ++c) out[c] = 0.f;
+            if (--gapRemaining == 0 && impactIdx != 0)
+            {
+                impactActive = true;
+                impactT = 0.0;
+                impactPhase = 0.0;
+                dropCount.fetch_add (1);
+            }
+        }
+        if (impactActive)
+        {
+            const auto& im = kImpact[impactIdx];
+            const float t = (float) impactT;
+            const float f = im.f1 + (im.f0 - im.f1) * std::exp (-t * im.fRate);
+            impactPhase += twoPi * (double) f / sr;
+            if (impactPhase > twoPi) impactPhase -= twoPi;
+            const float env = std::exp (-t * im.envRate);
+            const float nenv = std::exp (-t * im.noiseRate);
+            const float boom = std::sin ((float) impactPhase) * env * impactAmt * im.boom;
+            for (int c = 0; c < numCh; ++c)
+                out[c] += boom + (rng.nextFloat() * 2.f - 1.f) * nenv * impactAmt * im.noise;
+            impactT += 1.0 / sr;
+            if (env < 0.001f && (im.noise <= 0.f || nenv < 0.001f))
+                impactActive = false;
+        }
+
+        for (int c = 0; c < numCh; ++c)
+            d[c][s] = softLimit (out[c]);
+    }
+
+    lastBuild = b;
+    expectedPpq = ppq0 + n * pps;
+    freePpq = expectedPpq;
+    buildLevel.store (b);
+
+    // status for the display
+    int st = 0;
+    if (dropPending) st = 4;
+    else if (startPending) st = 1;
+    else if (autoActive) st = autoFrac >= 1.0 ? 3 : 2;
+    else if (b > 0.02f) st = b >= 0.98f ? 3 : 2;
+    autoState.store (st);
+
+    // input level / onset detection for the visuals (block-rate)
+    const float rel = std::pow (0.5f, (float) n / (float) (0.12 * sr)); // ~120 ms release
+    smLevel = juce::jmax (blkPeak, smLevel * rel);
+    smLow   = juce::jmax (blkLow,  smLow * rel);
+    smHigh  = juce::jmax (blkHigh, smHigh * rel);
+    inLevel.store (smLevel);
+    inLow.store (smLow);
+    inHigh.store (smHigh);
+
+    sinceOnset += n;
+    if (blkPeak > 0.03f && blkPeak > slowPeak * 1.7f && sinceOnset > (int) (0.07 * sr))
+    {
+        onsetCount.fetch_add (1);
+        sinceOnset = 0;
+    }
+    slowPeak += (blkPeak - slowPeak) * juce::jmin (1.f, (float) n / (float) (0.25 * sr));
+}
+
+juce::AudioProcessorEditor* SkyliftProcessor::createEditor()
+{
+    return new SkyliftEditor (*this);
+}
+
+void SkyliftProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    if (auto xml = apvts.copyState().createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void SkyliftProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType()))
+        {
+            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            // restoring a session must not re-apply the preset over the saved tweaks
+            appliedPreset = (int) apvts.getRawParameterValue ("preset")->load();
+        }
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new SkyliftProcessor();
+}

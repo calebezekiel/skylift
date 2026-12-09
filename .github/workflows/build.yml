@@ -1,0 +1,87 @@
+name: Build installers
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+
+      - name: Build
+        run: cmake --build build --config Release -j 4
+
+      - name: Make installer
+        run: |
+          VST3=$(find build -name "Skylift.vst3" -type d | head -1)
+          AU=$(find build -name "Skylift.component" -type d | head -1)
+          echo "VST3: $VST3"
+          echo "AU: $AU"
+          test -d "$VST3" && test -d "$AU"
+          mkdir -p root/vst3 root/au
+          cp -R "$VST3" root/vst3/
+          cp -R "$AU" root/au/
+          pkgbuild --root root/vst3 --identifier com.skylift.skylift.vst3 \
+            --install-location "/Library/Audio/Plug-Ins/VST3" vst3.pkg
+          pkgbuild --root root/au --identifier com.skylift.skylift.au \
+            --install-location "/Library/Audio/Plug-Ins/Components" au.pkg
+          productbuild --package vst3.pkg --package au.pkg Skylift-Mac-Installer.pkg
+
+      - name: Check the Audio Unit loads (auval)
+        continue-on-error: true
+        run: |
+          # install where the system can see it, then ask Apple's validator
+          sudo installer -pkg Skylift-Mac-Installer.pkg -target /
+          sudo killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -a | grep -i "Sklb" || true
+          auval -v aufx Skl1 Sklb 2>&1 | tail -40
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Skylift-Mac-Installer
+          path: Skylift-Mac-Installer.pkg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release -j 4
+
+      - name: Package
+        shell: bash
+        run: |
+          VST3=$(find build -name "Skylift.vst3" -type d | head -1)
+          echo "VST3: $VST3"
+          test -d "$VST3"
+          mkdir -p pkg
+          cp -R "$VST3" pkg/
+          cat > pkg/Install.bat <<'BAT'
+          @echo off
+          rem Right-click this file and choose "Run as administrator".
+          set DEST=%CommonProgramFiles%\VST3
+          if not exist "%DEST%" mkdir "%DEST%"
+          xcopy /E /I /Y "%~dp0Skylift.vst3" "%DEST%\Skylift.vst3"
+          echo.
+          echo Installed to %DEST%. Rescan plug-ins in your DAW.
+          pause
+          BAT
+          cd pkg && 7z a ../Skylift-Windows.zip .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Skylift-Windows
+          path: Skylift-Windows.zip

@@ -1,0 +1,102 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
+#include <atomic>
+#include <vector>
+
+class SkyliftProcessor : public juce::AudioProcessor,
+                         public juce::AudioProcessorValueTreeState::Listener,
+                         public juce::AsyncUpdater
+{
+public:
+    SkyliftProcessor();
+    ~SkyliftProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return "Skylift"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 4.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // Loading a preset (from the dropdown, or from a MIDI-mapped controller) copies its settings
+    // into the other parameters.
+    void parameterChanged (const juce::String& parameterID, float newValue) override;
+    void handleAsyncUpdate() override;
+
+    juce::AudioProcessorValueTreeState apvts;
+    // Read by the editor (written on the audio thread)
+    std::atomic<float> buildLevel { 0.f };   // 0..1 build position
+    std::atomic<float> inLevel { 0.f };      // input loudness (smoothed peak)
+    std::atomic<float> inLow { 0.f };        // low band level
+    std::atomic<float> inHigh { 0.f };       // high band level
+    std::atomic<int>   onsetCount { 0 };     // increments on every detected hit in the input
+    std::atomic<int>   dropCount { 0 };      // increments each time the impact fires
+    std::atomic<int>   autoState { 0 };      // 0 idle, 1 armed, 2 building, 3 at peak, 4 drop armed
+    std::atomic<bool>  hostSynced { false }; // true while the host transport is running and giving beat positions
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    void setParam (const char* id, float plainValue);
+    void applyPreset (int index);
+
+    static constexpr int kMaxCh = 2;
+
+    double sr = 44100.0;
+    int appliedPreset = 1;
+
+    // ---- timing (host beats, or an internal clock when the host is stopped) ----
+    double freePpq = 0.0;
+    int lastSnapIdx = 0, lastStutIdx = 0;
+    double lastSnapUnit = -1.0, lastStutUnit = -1.0;
+    bool havePrev = false;
+    double expectedPpq = 0.0;
+
+    // Beat repeat: rolling history of the dry input + a frozen loop slice
+    std::vector<float> hist[kMaxCh], stut[kMaxCh];
+    int histSize = 0, writePos = 0;
+    int sliceLen = 0, stutPos = 0, stage = 0, lastRepeatMode = -1;
+
+    // Filters and swoosh noise
+    juce::dsp::StateVariableTPTFilter<float> hpf, lpf, bpf, noiseF;
+
+    juce::SmoothedValue<float> manualSm, stutMixSm;
+    juce::Random rng;
+
+    // Auto-build / drop state
+    double autoFrac = 0.0;
+    bool autoActive = false, dropLatched = false, paramsInit = false;
+    bool startPending = false, dropPending = false;
+    double dropTarget = 0.0;
+    float lastAutoVal = 0.f, lastDropVal = 0.f, lastBuild = 0.f;
+
+    // Drop: short silent gap, then the impact sound
+    int gapRemaining = 0, impactIdx = 0;
+    bool impactActive = false;
+    double impactT = 0.0, impactPhase = 0.0, risePhase = 0.0, risePhase2 = 0.0;
+
+    // Input analysis
+    float lowState = 0.f, slowPeak = 0.f, smLevel = 0.f, smLow = 0.f, smHigh = 0.f;
+    int sinceOnset = 0;
+
+    void startDrop (int iType, int gapSamples);
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkyliftProcessor)
+};
