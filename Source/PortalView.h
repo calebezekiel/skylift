@@ -162,6 +162,26 @@ public:
             g.drawEllipse (area.reduced (inset), area.getWidth() * 0.035f);
         }
 
+        // vortex: glowing spiral arms that turn faster as the build rises
+        {
+            const float spin = time * (0.35f + 2.5f * b) ;
+            for (int arm = 0; arm < 5; ++arm)
+            {
+                Path sp;
+                for (int j = 0; j <= 40; ++j)
+                {
+                    const float r = (8.f + (float) j * 3.5f) * k;           // k: pixels per design unit
+                    const float a = spin + (float) arm * MathConstants<float>::twoPi / 5.f + (float) j * 0.11f;
+                    const float px = ctr.x + r * std::cos (a), py = ctr.y + r * std::sin (a);
+                    if (j == 0) sp.startNewSubPath (px, py); else sp.lineTo (px, py);
+                }
+                g.setColour (a1.withAlpha (0.07f + 0.10f * lv + 0.1f * b));
+                g.strokePath (sp, PathStrokeType (9.f * k, PathStrokeType::curved, PathStrokeType::rounded));
+                g.setColour (a1.brighter (0.5f).withAlpha (0.22f + 0.3f * lv + 0.2f * b));
+                g.strokePath (sp, PathStrokeType (1.4f * k, PathStrokeType::curved, PathStrokeType::rounded));
+            }
+        }
+
         // connecting lines
         int lines = 0;
         for (int i = 0; i < N && lines < 80; ++i)

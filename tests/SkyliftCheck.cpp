@@ -12,6 +12,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../Source/PluginProcessor.h"
 #include "../Source/Presets.h"
+#include "../Source/Themes.h"
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -1287,30 +1288,25 @@ int main (int argc, char** argv)
     outDir.getChildFile ("results.txt").replaceWithText (stripCpu (report) + "\nAUDIO FINGERPRINT " + juce::String::toHexString ((juce::int64) gDigest) + "\n");
     std::printf ("\n%s\n", failures == 0 ? "ALL PRESETS PASSED" : (juce::String (failures) + " PRESET(S) FAILED").toRawUTF8());
 
-    // Interface screenshot: preset 1, stopped 60% into its build
+    // Interface screenshots: preset 1, stopped 60% into its build, in every colour scheme
     {
         SkyliftProcessor proc;
         runPreset (0, nullptr, &proc, 0.6);
-        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setSize (960, 810);
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (600); // let the display timer catch up
-        const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-        const auto png = outDir.getChildFile ("interface.png");
-        png.deleteFile();
-        juce::FileOutputStream os (png);
-        juce::PNGImageFormat().writeImageToStream (img, os);
-        std::printf ("wrote %s\n", png.getFullPathName().toRawUTF8());
-        // the same in the Patriot colour scheme (white with deep blues)
-        ed.reset();
-        proc.apvts.state.setProperty ("theme", 13, nullptr);
-        ed.reset (proc.createEditor());
-        ed->setSize (960, 810);
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (600);
-        const auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-        const auto png2 = outDir.getChildFile ("interface-patriot.png");
-        png2.deleteFile();
-        juce::FileOutputStream os2 (png2);
-        juce::PNGImageFormat().writeImageToStream (img2, os2);
+        for (int t = 0; t < kNumThemes; ++t)
+        {
+            proc.apvts.state.setProperty ("theme", t, nullptr);
+            std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+            ed->setSize (960, 640);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (t == 0 ? 600 : 150); // let the display timer catch up
+            const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            const auto png = outDir.getChildFile (t == 0 ? juce::String ("interface.png")
+                                                         : "interface-" + juce::String (t + 1).paddedLeft ('0', 2) + " "
+                                                               + juce::String (kThemes[t].name) + ".png");
+            png.deleteFile();
+            juce::FileOutputStream os (png);
+            juce::PNGImageFormat().writeImageToStream (img, os);
+        }
+        std::printf ("wrote %d interface screenshots\n", kNumThemes);
     }
 
     return failures == 0 ? 0 : 1;

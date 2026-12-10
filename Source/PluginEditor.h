@@ -62,6 +62,9 @@ private:
     void showThemeMenu();
     void flipParam (const char* id);
     void drawLogo (juce::Graphics&);
+    void renderBackground (float physScale);
+    void drawSpectrum (juce::Graphics&, juce::Rectangle<float> area, int seed, int shape);
+    void drawIcons (juce::Graphics&);
 
     using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
     using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
@@ -89,7 +92,12 @@ private:
     int lastOnsets = 0, lastDrops = 0;
     double lastTick = 0.0;
     int blink = 0;
-    juce::Rectangle<float> cards[6], logoRect, statusChip, meterBar;
+    juce::Rectangle<float> cards[6], logoRect, statusChip, specL, specR, specB, iconWave, iconGear, iconPower;
+    juce::Image bgCache;          // everything that does not move, drawn once per size and colour scheme
+    int bgTheme = -1, bgW = 0;
+    float bgScale = 0.f;
+    float specLv = 0.f, specT = 0.f;
+    bool activeLit = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkyliftEditor)
 };
