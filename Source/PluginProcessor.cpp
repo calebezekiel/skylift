@@ -913,7 +913,9 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         float snOut = 0.f;
         if (snType > 0)
         {
-            const bool on = (autoActive || b > 1.0e-6f) && gapRemaining == 0 && releaseB <= 0.f;
+            // never on the landing sample itself: the roll stops for the drop, no stray hit on its 1
+            const bool on = (autoActive || b > 1.0e-6f) && gapRemaining == 0 && releaseB <= 0.f
+                            && landSample.load (std::memory_order_relaxed) != sampleIdx;
             const double unit = snareUnit (snType, b);
             bool hit = false;
             if (on)

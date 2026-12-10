@@ -807,6 +807,7 @@ namespace
              jumpDone = false, stopDone = false, expectLand = true, retro = false;
         double start = -1.0, land = -1.0, eventPpq = -1.0;
         int hitsSeen = 0;
+        double limitAtBeat = 0.0;
         std::vector<juce::int64> hits;
         std::vector<std::pair<juce::int64, juce::int64>> bypassRanges;
         int landPreset = sc.preset;
@@ -888,7 +889,10 @@ namespace
             if (bypass) { proc.processBlockBypassed (buf, midi); bypassRanges.push_back ({ pos, pos + n }); }
             else          proc.processBlock (buf, midi);
             digestBuf (buf, n);
-            res.maxLimitDb = std::max (res.maxLimitDb, (double) -juce::Decibels::gainToDecibels (proc.limiterMinGain.load()));
+            {
+                const double ld = -juce::Decibels::gainToDecibels (proc.limiterMinGain.load());
+                if (ld > res.maxLimitDb) { res.maxLimitDb = ld; limitAtBeat = ppq - land; }
+            }
             for (int s = 0; s < n; ++s)
             {
                 outL.push_back (buf.getSample (0, s));
@@ -938,7 +942,7 @@ namespace
         if (peak > SkyliftProcessor::kCeiling + 1.0e-5f)
             res.fail ("peaked at " + juce::String (juce::Decibels::gainToDecibels (peak), 2) + " dBFS");
         if (res.maxLimitDb > 6.0)
-            res.fail ("limiter took off " + juce::String (res.maxLimitDb, 1) + " dB");
+            res.fail ("limiter took off " + juce::String (res.maxLimitDb, 1) + " dB at beat " + juce::String (limitAtBeat, 2) + " from the landing");
 
         // ---- identical to the input while idle (before the press, and at the very end) ----
         auto diffMax = [&] (juce::int64 a, juce::int64 b)
@@ -1011,11 +1015,15 @@ namespace
                     }
                 }
             }
+            int qk = 0;
             for (int k = 0; k < nWin; ++k)
                 if (wIn[(size_t) k] > 1.0e-6)
-                    res.quietest = std::min (res.quietest, 10.0 * std::log10 ((wOut[(size_t) k] + 1.0e-12) / wIn[(size_t) k]));
+                {
+                    const double r = 10.0 * std::log10 ((wOut[(size_t) k] + 1.0e-12) / wIn[(size_t) k]);
+                    if (r < res.quietest) { res.quietest = r; qk = k; }
+                }
             if (! jumpDone && res.quietest < -12.0)
-                res.fail ("sound dropped out: a 1/16 note " + juce::String (res.quietest, 1) + " dB below the track");
+                res.fail ("sound dropped out: a 1/16 note " + juce::String (res.quietest, 1) + " dB below the track (16th " + juce::String (qk + 1) + " of " + juce::String (nWin) + ")");
         }
 
         if (sc.render)
@@ -1046,7 +1054,7 @@ namespace
             quietest = std::min (quietest, o.quietest);
             snareHits += o.snareHits;
             if (o.ok) ++passed;
-            else if (failures.size() < 40) failures.add (sc.name + ": " + o.why);
+            else if (failures.size() < 120) failures.add (sc.name + ": " + o.why);
         }
         juce::String line (const juce::String& title) const
         {
@@ -1065,7 +1073,8 @@ namespace
         return juce::String (kPresets[sc.preset].name) + ", " + juce::String (kBarsFor[sc.barsIdx]) + " bars, "
                + juce::String (sc.sr / 1000.0, 1) + " kHz, block " + (sc.block > 0 ? juce::String (sc.block) : juce::String ("random"))
                + ", " + juce::String (sc.bpm, 0) + (sc.bpm2 > 0.0 ? "->" + juce::String (sc.bpm2, 0) : juce::String()) + " BPM, "
-               + juce::String (sc.num) + "/" + juce::String (sc.den);
+               + juce::String (sc.num) + "/" + juce::String (sc.den) + ", "
+               + (sc.loopKind == 0 ? "club loop" : sc.loopKind == 1 ? "breakdown" : "song") + (sc.gain > 0.7f ? ", loud" : "");
     }
 
     // A: every preset at every length (1-32 bars), 48 kHz, 512, 128 BPM, 4/4

@@ -1,6 +1,6 @@
 # Skylift: notes for Claude Code
 
-Skylift is a JUCE 8 audio plugin (EDM build-up effect: filter rise, beat repeat, swoosh, impact, Lift (auto build, drops by itself; Drop is a parameter with no button), 60 presets of 4 bars, 14 color schemes). Formats: VST3 + AU on Mac, VST3 on Windows. It is never built locally by the owner; the Mac does not have Xcode. Installers are built on GitHub's machines by `.github/workflows/build.yml`.
+Skylift is a JUCE 8 audio plugin (EDM build-up effect: filter rise, beat repeat, swoosh, impact, Lift (auto build, drops by itself, a second press switches it off; Drop is a parameter with no button), 100 presets of 4 bars in 7 categories, 14 color schemes). Formats: VST3 + AU on Mac, VST3 on Windows. It is never built locally by the owner; the Mac does not have Xcode. Installers are built on GitHub's machines by `.github/workflows/build.yml`.
 
 ## What to do when asked to "build" or "ship" it
 
@@ -27,7 +27,7 @@ This Mac has no Command Line Tools, so `git` does not work. Use the official `gh
 - `Source/PluginEditor.*`: the interface (960x810 design, scales by width), logo, color menu, window-size menu.
 - `Source/PortalView.h`: the sparkle field. `Source/SkyliftLookAndFeel.h`: knobs, buttons, dropdowns.
 - `Source/Themes.h`: 14 color schemes (generated data). `Source/Presets.h`: the 60 presets.
-- `tests/SkyliftCheck.cpp`: headless check run by the `check` job. It plays every preset through a test loop, checks timing (repeat and snare start on the first beat, drop on the bar), levels and NaNs, and uploads `Skylift-Check` (report.txt, WAV previews of presets 1-15, interface.png). Read report.txt after every change to the DSP or presets.
+- `tests/SkyliftCheck.cpp`: headless check run by the `check` job. It plays every preset through a test loop, checks timing (repeat and snare start on the first beat, drop on the bar), levels and NaNs, and uploads `Skylift-Check` and runs it twice (results.txt must match). It also covers every preset at every length, 4 sample rates x 8 block sizes x 6 tempos x 3 meters, host events mid-build (second press, preset change, bypass, stop, loop, jump), and renders every preset at 2 and 4 bars (Skylift-Renders artifact). Skylift-Check holds report.txt, results.txt and the interface PNGs. pluginval (strictness 10) runs on the Mac AU/VST3 and Windows VST3 in the pluginval-* jobs. Read report.txt after every change to the DSP or presets.
 - The Mac job runs on `macos-15-intel` because the arm64 `macos-latest` pool repeatedly failed to pick up jobs. It still builds a universal plugin.
 - Plugin IDs (must not change once users have projects): manufacturer `Sklb`, plugin `Skl1`.
 
