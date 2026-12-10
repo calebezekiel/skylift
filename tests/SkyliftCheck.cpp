@@ -1308,10 +1308,12 @@ namespace
                 const double d = j > 0 ? (double) out[j] - (double) out[j - 1] : 0.0;
                 e[k] += d * d;
             }
-        double eMax = 0.0;
-        for (double v : e) eMax = std::max (eMax, v);
-        const double unit = 0.125 * kSpb; // samples per 1/32 note
+        // loudness reference: the build itself (before the impact, which is far louder)
         const size_t k0 = (size_t) (2.0 * kSpb / F), k1 = e.size();
+        const size_t kLand = (size_t) ((19.75 * kSpb + lat) / F);
+        double eMax = 0.0;
+        for (size_t k = k0; k < kLand && k < e.size(); ++k) eMax = std::max (eMax, e[k]);
+        const double unit = 0.125 * kSpb; // samples per 1/32 note
         for (size_t k = std::max<size_t> (k0, 5); k < k1; ++k)
         {
             double prev = 0.0;
@@ -1348,10 +1350,11 @@ namespace
         }
         // the detector must catch the problem it is there for: a triplet repeat is off a straight grid
         const auto bad = onsetsFor (0, 2);
+        const auto bad7 = onsetsFor (0, 7);
         if (bad.off == 0) res.fail ("detector did not flag a triplet repeat");
         res.notes << (kNumPresets - failed) << "/" << kNumPresets << " presets: all " << onsets
                   << " hits in the output on a straight 1/32 line (within 3.3 ms); detector check: a triplet repeat shows "
-                  << bad.off << " off-grid hits";
+                  << bad.off << " off-grid hits of " << bad.onsets << ", a pitch-up repeat " << bad7.off << " of " << bad7.onsets;
         return res;
     }
 }
