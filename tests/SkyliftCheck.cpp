@@ -142,10 +142,12 @@ namespace
             const double t = abs / kRate;
 
             float v = 0.f;
-            if (gLoopKind == 0)
+            if (gLoopKind == 0 || gLoopKind == 3)
             {
                 const double kf = 50.0 + 100.0 * std::exp (-inBeat * 30.0);
                 v += (float) (std::sin (juce::MathConstants<double>::twoPi * kf * inBeat) * std::exp (-inBeat * 9.0) * 0.6);
+                if (gLoopKind == 3) // a click on the kick (as most real kicks have), so its timing can be heard and measured
+                    v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-inBeat * 1500.0) * 0.5f;
                 if (beat % 2 == 1)
                     v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-inBeat * 25.0) * 0.25f;
                 v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-tHalf * 60.0) * 0.08f;
@@ -157,7 +159,7 @@ namespace
                 continue;
             }
             // breakdown: louder pads, pumped by a sidechain that pulls them nearly silent on every beat
-            const float padGain = gLoopKind == 0 ? 1.f : 2.5f * (float) (0.03 + 0.97 * (1.0 - std::exp (-inBeat * 10.0)));
+            const float padGain = (gLoopKind == 0 || gLoopKind == 3) ? 1.f : 2.5f * (float) (0.03 + 0.97 * (1.0 - std::exp (-inBeat * 10.0)));
             for (double f0 : { 55.0, 220.0, 261.6, 329.6 })
             {
                 const double f = f0 * std::pow (2.0, gLoopShift / 12.0);
@@ -1264,7 +1266,7 @@ namespace
     {
         OnsetResult r;
         setRate (48000.0, 128.0);
-        gLoopKind = 0; gInputGain = 0.5f; // club loop: every hit exactly on a beat or off-beat
+        gLoopKind = 3; gInputGain = 0.5f; // club loop with a clicky kick: every hit exactly on a beat or off-beat
         SkyliftProcessor proc;
         TestHead head;
         proc.setPlayHead (&head);
@@ -1314,7 +1316,7 @@ namespace
         {
             juce::AudioBuffer<float> ref (2, F);
             double p1 = 0.0, p2 = 0.0;
-            gLoopKind = 0;
+            gLoopKind = 3;
             for (juce::int64 pos = 0; pos + F <= (juce::int64) (8.0 * kSpb); pos += F)
             {
                 makeLoop (ref, (int) pos);
@@ -1369,6 +1371,7 @@ namespace
         // the detector must catch the problem it is there for: a triplet repeat is off a straight grid
         const auto bad = onsetsFor (0, 2);
         const auto bad7 = onsetsFor (0, 7);
+        gLoopKind = 0;
         if (bad.off == 0) res.fail ("detector did not flag a triplet repeat");
         res.notes << (kNumPresets - failed) << "/" << kNumPresets << " presets: all " << onsets
                   << " hits in the output on a straight 1/32 line (within 3.3 ms); detector check: a triplet repeat shows "
