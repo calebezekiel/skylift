@@ -311,7 +311,7 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sampleIdx = 0;
     rng.setSeed (0x5ce1f7); // same output every time (renders match, and the check can compare runs)
     wasPlaying = false;
-    guardIn = guardMus = guardX = guardOut = 0.f; guardG = 1.f; guardK = 0.f;
+    guardIn = guardMus = guardX = guardOut = guardD = 0.f; guardG = 1.f; guardK = 0.f;
     guardA   = (float) (1.0 - std::exp (-1.0 / (0.05 * sr)));  // 50 ms level follower
     guardAtk = (float) (1.0 - std::exp (-1.0 / (0.005 * sr))); // boost comes in over 5 ms (a kick the filter removes is caught at once)
     guardFast = (float) (1.0 - std::exp (-1.0 / (0.003 * sr))); // the followers rise in 3 ms, fall over 50 ms
@@ -791,7 +791,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             }
             dPos = (dPos + 1) % la;
             ++sampleIdx;
-            if (! wasIdle) { resetLimiter(); guardG = 1.f; guardK = 0.f; guardIn = guardMus = guardX = guardOut = 0.f; wasIdle = true; }
+            if (! wasIdle) { resetLimiter(); guardG = 1.f; guardK = 0.f; guardIn = guardMus = guardX = guardOut = guardD = 0.f; wasIdle = true; }
             continue;
         }
         wasIdle = false;
@@ -1068,15 +1068,18 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 if (rest > 0.f && guardX > 1.0e-12f)
                     wantK = juce::jmin (1.f, std::sqrt (rest / guardX));
             }
-            // check the real result too: near the cutoff the filtered and dry signals partly cancel, so
-            // if the output itself is still more than 6 dB under the track, crossfade to the dry track
-            if (b > 1.0e-6f && guardIn > 1.0e-10f && guardOut < target) { wantG = 0.f; wantK = 1.f; } // crossfade to the dry track: never louder than it
             guardG += (wantG > guardG ? guardAtk : guardRel) * (wantG - guardG);
             guardK += (wantK > guardK ? guardAtk : guardRel) * (wantK - guardK);
+            // then check the real result: near the cutoff the filtered and dry signals can partly cancel.
+            // If the output is still more than 6 dB under the track, crossfade towards the dry track
+            // (quickly), and back out only once it is within 3 dB (slowly). A crossfade never makes
+            // it louder than the track, so it adds nothing for the limiter.
+            if (b > 1.0e-6f && guardIn > 1.0e-10f && guardOut < target)  guardD += guardAtk * (1.f - guardD);
+            else if (b <= 1.0e-6f || guardOut > 0.5f * guardIn)              guardD -= guardRel * 0.5f * guardD;
             float eOut = 0.f;
             for (int c = 0; c < numCh; ++c)
             {
-                const float g = music[c] * guardG + x[c] * guardK;
+                const float g = (music[c] * guardG + x[c] * guardK) * (1.f - guardD) + x[c] * guardD;
                 eOut += g * g;
                 out[c] += g;
             }
