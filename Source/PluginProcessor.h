@@ -103,7 +103,7 @@ private:
     float releaseB = 0.f, releaseStep = 0.f; // LIFT pressed again: the build glides back out over 0.25 s
     bool wasPlaying = false;
     // Level guard: keeps the music within 6 dB of the dry track while building (never drops out)
-    float guardIn = 0.f, guardMus = 0.f, guardX = 0.f, guardK = 0.f, guardG = 1.f, guardA = 0.001f, guardAtk = 0.01f, guardRel = 0.001f;
+    float guardIn = 0.f, guardMus = 0.f, guardX = 0.f, guardK = 0.f, guardG = 1.f, guardA = 0.001f, guardAtk = 0.01f, guardRel = 0.001f, guardFast = 0.01f;
     bool autoActive = false, dropLatched = false, paramsInit = false;
     bool startPending = false, dropPending = false;
     double dropTarget = 0.0;

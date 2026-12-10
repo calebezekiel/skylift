@@ -24,13 +24,13 @@ namespace
     {
         // boom   f0     f1    fRate env   drive click crash crRate verb  duck
         { 0.00f, 140.f, 45.f, 10.f, 3.0f, 1.0f, 0.0f, 0.00f, 2.0f, 0.00f, 0.0f }, // Off
-        { 0.90f, 150.f, 45.f, 10.f, 2.6f, 3.0f, 0.6f, 0.12f, 4.0f, 0.25f, 0.3f }, // Sub boom
-        { 0.85f, 150.f, 45.f, 10.f, 2.8f, 2.5f, 0.6f, 0.45f, 1.8f, 0.35f, 0.3f }, // Boom + crash
-        { 0.30f, 120.f, 55.f, 12.f, 5.0f, 1.5f, 0.5f, 0.65f, 1.3f, 0.45f, 0.25f }, // Crash
-        { 0.95f, 220.f, 50.f, 28.f, 6.0f, 4.0f, 1.0f, 0.25f, 4.5f, 0.20f, 0.3f }, // Punch
-        { 0.80f, 110.f, 30.f,  4.f, 1.3f, 1.8f, 0.5f, 0.18f, 2.5f, 0.30f, 0.3f }, // Deep drop
+        { 0.90f, 150.f, 45.f, 10.f, 2.6f, 3.0f, 0.6f, 0.12f, 4.0f, 0.25f, 0.35f }, // Sub boom
+        { 0.85f, 150.f, 45.f, 10.f, 2.8f, 2.5f, 0.6f, 0.45f, 1.8f, 0.35f, 0.35f }, // Boom + crash
+        { 0.30f, 120.f, 55.f, 12.f, 5.0f, 1.5f, 0.5f, 0.65f, 1.3f, 0.45f, 0.3f }, // Crash
+        { 0.95f, 220.f, 50.f, 28.f, 6.0f, 4.0f, 1.0f, 0.25f, 4.5f, 0.20f, 0.35f }, // Punch
+        { 0.80f, 110.f, 30.f,  4.f, 1.3f, 1.8f, 0.5f, 0.18f, 2.5f, 0.30f, 0.35f }, // Deep drop
     };
-    constexpr float kImpactLevel = 0.75f; // leaves headroom on a loud master
+    constexpr float kImpactLevel = 0.68f; // leaves headroom on a loud master
 
     inline float shapeCurve (int c, float b)
     {
@@ -313,7 +313,8 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     wasPlaying = false;
     guardIn = guardMus = guardX = 0.f; guardG = 1.f; guardK = 0.f;
     guardA   = (float) (1.0 - std::exp (-1.0 / (0.05 * sr)));  // 50 ms level follower
-    guardAtk = (float) (1.0 - std::exp (-1.0 / (0.02 * sr)));  // boost comes in over 20 ms
+    guardAtk = (float) (1.0 - std::exp (-1.0 / (0.005 * sr))); // boost comes in over 5 ms (a kick the filter removes is caught at once)
+    guardFast = (float) (1.0 - std::exp (-1.0 / (0.003 * sr))); // the followers rise in 3 ms, fall over 50 ms
     guardRel = (float) (1.0 - std::exp (-1.0 / (0.15 * sr)));  // and backs off over 150 ms
     resetLimiter();
     activeSm.reset (sr, 0.01);
@@ -1054,9 +1055,9 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 eMus += music[c] * music[c];
                 eX   += x[c] * x[c];
             }
-            guardIn  += guardA * (eIn  - guardIn);
-            guardMus += guardA * (eMus - guardMus);
-            guardX   += guardA * (eX   - guardX);
+            guardIn  += (eIn  > guardIn  ? guardFast : guardA) * (eIn  - guardIn);
+            guardMus += (eMus > guardMus ? guardFast : guardA) * (eMus - guardMus);
+            guardX   += (eX   > guardX   ? guardFast : guardA) * (eX   - guardX);
             float wantG = 1.f, wantK = 0.f;
             const float target = 0.25f * guardIn; // (-6 dB)^2 of the dry level
             if (b > 1.0e-6f && guardIn > 1.0e-10f && guardMus < target)
