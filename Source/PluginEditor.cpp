@@ -372,9 +372,11 @@ void SkyliftEditor::drawLogo (juce::Graphics& g)
         g.strokePath (*p, st);
     }
 
-    // wordmark: wide, chrome
-    Font f (FontOptions (29.f * sc));
-    f.setExtraKerningFactor (0.30f);
+    // wordmark: wide and bold. Bright silver-white with a dark edge and a glow on dark schemes,
+    // solid deep colour on light ones, so it reads on every background
+    const bool light = C (TC::bg0).getPerceivedBrightness() > 0.6f;
+    Font f (FontOptions (30.f * sc, Font::bold));
+    f.setExtraKerningFactor (0.26f);
     GlyphArrangement ga;
     ga.addLineOfText (f, "SKYLIFT", 0.f, 0.f);
     Path word;
@@ -382,18 +384,25 @@ void SkyliftEditor::drawLogo (juce::Graphics& g)
     const auto wb = word.getBounds();
     word.applyTransform (AffineTransform::translation (480.f * sc - wb.getCentreX(), 70.f * sc));
     const auto wb2 = word.getBounds();
-    g.setColour (C (TC::a1).withAlpha (0.18f));
-    g.strokePath (word, PathStrokeType (4.f * sc));
-    ColourGradient chrome (C (TC::text2), 0.f, wb2.getY(), C (TC::metalC), 0.f, wb2.getBottom(), false);
-    chrome.addColour (0.48, C (TC::text2).interpolatedWith (C (TC::metalB), 0.35f));
-    chrome.addColour (0.55, C (TC::metalC));
-    g.setGradientFill (chrome);
+    g.setColour (C (TC::a1).withAlpha (light ? 0.15f : 0.30f));
+    g.strokePath (word, PathStrokeType (7.f * sc, PathStrokeType::curved, PathStrokeType::rounded));
+    g.setColour (light ? Colours::white : Colours::black.withAlpha (0.85f));
+    g.strokePath (word, PathStrokeType (2.2f * sc, PathStrokeType::curved, PathStrokeType::rounded));
+    if (light)
+        g.setGradientFill (ColourGradient (C (TC::text2), 0.f, wb2.getY(), C (TC::a1), 0.f, wb2.getBottom(), false));
+    else
+    {
+        ColourGradient chrome (Colours::white, 0.f, wb2.getY(), C (TC::metalA), 0.f, wb2.getBottom(), false);
+        chrome.addColour (0.5, C (TC::text2));
+        chrome.addColour (0.56, C (TC::metalA).interpolatedWith (C (TC::a1), 0.25f));
+        g.setGradientFill (chrome);
+    }
     g.fillPath (word);
 
     Font tag (FontOptions (9.5f * sc));
     tag.setExtraKerningFactor (0.45f);
     g.setFont (tag);
-    g.setColour (C (TC::muted));
+    g.setColour (light ? C (TC::text2) : C (TC::text).withAlpha (0.9f));
     g.drawText (String ("RISE  ") + String::charToString ((juce_wchar) 0x2022) + "  DROP  "
                     + String::charToString ((juce_wchar) 0x2022) + "  REPEAT",
                 Rectangle<float> (330.f * sc, 75.f * sc, 300.f * sc, 13.f * sc), Justification::centred);
