@@ -1079,7 +1079,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             float eOut = 0.f;
             for (int c = 0; c < numCh; ++c)
             {
-                const float g = (music[c] * guardG + x[c] * guardK) * (1.f - guardD) + x[c] * guardD;
+                const float g = (music[c] * guardG + x[c] * guardK) * (1.f - guardD) + in[c] * guardD;
                 eOut += g * g;
                 out[c] += g;
             }
