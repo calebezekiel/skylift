@@ -85,17 +85,16 @@ namespace
         }
     }
 
-    // Snare roll: time between hits, in beats, for a build position b (0..1).
+    // Snare roll: time between hits, in beats, for a build position b (0..1). Straight notes only
+    // (no triplets), so every hit lands on a 1/4, 1/8, 1/16 or 1/32 line of the host grid.
     //   Classic / Clap / Tight: quarters for the first half, then 8ths, 16ths, 32nds.
-    //   Trap: 8ths, 8th triplets, 16ths, 32nds.   Smooth: speeds up continuously from 1/4 to 1/32.
+    //   Smooth: 8ths sooner, more even steps.   Trap: 8ths, 16ths, 32nds.
     inline double snareUnit (int type, float b)
     {
         switch (type)
         {
-            // Smooth: more, smaller steps (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32), each on the grid
-            case 2:  return b < 0.25f ? 1.0 : b < 0.5f ? 0.5 : b < 0.625f ? 1.0 / 3.0 : b < 0.75f ? 0.25
-                          : b < 0.875f ? 1.0 / 6.0 : 0.125;
-            case 4:  return b < 0.5f ? 0.5 : b < 0.75f ? 1.0 / 3.0 : b < 0.875f ? 0.25 : 0.125;
+            case 2:  return b < 0.25f ? 1.0 : b < 0.5f ? 0.5 : b < 0.8125f ? 0.25 : 0.125;
+            case 4:  return b < 0.5f ? 0.5 : b < 0.8125f ? 0.25 : 0.125;
             default: return b < 0.5f ? 1.0 : b < 0.75f ? 0.5 : b < 0.875f ? 0.25 : 0.125;
         }
     }
@@ -1041,7 +1040,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             const float noise = (riserGain > 0.f && sw.noiseGain > 0.f)
                 ? noiseF.processSample (c, rng.nextFloat() * 2.f - 1.f) * riserGain * sw.noiseGain : 0.f;
             music[c] = y + punch[c];
-            out[c] = noise + tones + snOut;
+            out[c] = noise + tones; // the snare is added after the space (below)
         }
 
         // ---- level guard: the music (filtered track + repeat) never falls more than 6 dB below the
@@ -1132,6 +1131,11 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 out[1] = mid - side;
             }
         }
+
+        // ---- snare roll, dry: added after the echo and reverb, so no repeat of a hit ever lands off
+        // the grid (a dotted-8th echo of the roll sounded like snares out of time) ----
+        for (int c = 0; c < numCh; ++c)
+            out[c] += snOut;
 
         // ---- drop: silent gap, then the impact ----
         if (gapRemaining > 0)

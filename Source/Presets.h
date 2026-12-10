@@ -7,7 +7,7 @@
 //   Swoosh:  0 Off, 1 Noise riser, 2 White wash, 3 Siren, 4 Dual siren, 5 Sub rise
 //   Impact:  0 Off, 1 Sub boom, 2 Boom + crash, 3 Crash, 4 Punch, 5 Deep drop
 //   Snare:   0 Off, 1 Classic roll, 2 Smooth roll, 3 Clap roll, 4 Trap roll, 5 Tight roll
-//            (every roll hits exactly on the host grid: 1/4, 1/8, triplets, 1/16, 1/32)
+//            (every roll hits exactly on the host grid: 1/4, 1/8, 1/16, 1/32; straight, no triplets; dry, never echoed)
 //   Space:   0 Off, 1 Reverb rise, 2 Echo rise, 3 Narrow, 4 Reverb + narrow, 5 Echo + reverb wash
 //   Curve:   0 Linear, 1 Slow start, 2 Fast start, 3 S-curve
 //   Length:  0 1 bar, 1 2 bars, 2 4 bars, 3 8 bars, 4 16 bars, 5 32 bars

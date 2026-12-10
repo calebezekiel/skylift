@@ -726,7 +726,7 @@ namespace
     // position, then checks:
     //   - the build lands exactly on the sample of the 1 after the build (or, after LIFT pressed
     //     again / stop / jump past the end, never lands); the impact (when the preset has one) is there
-    //   - every snare hit is on the host grid (the first sample at or after a 1/32 or triplet line),
+    //   - every snare hit is on the host grid (the first sample at or after a straight 1/32 line),
     //     inside the build, and the roll starts on the build's first sample
     //   - no 1/16 note of the build (and the bar after) is more than 12 dB below the dry track
     //   - never above -0.3 dBFS, at most 6 dB of limiting, no NaN / inf
@@ -978,7 +978,7 @@ namespace
                 const double d = hp - std::floor (hp / u + 1.0e-6) * u;
                 return d >= -1.0e-7 && d <= std::abs (ppsH) * 1.0001 + 1.0e-9;
             };
-            if (! onGrid (0.125) && ! onGrid (1.0 / 6.0))
+            if (! onGrid (0.125))
             { res.fail ("snare hit off the grid at beat " + juce::String (hp, 5)); break; }
             const double endPpq = expectLand ? land : (eventPpq >= 0.0 ? eventPpq : land);
             if (hp < start - 1.0e-6 || (hp > endPpq + 1.0e-6 && ! jumpDone))
@@ -1173,6 +1173,83 @@ namespace
             s = s.substring (0, i) + s.substring (j + 1);
         }
     }
+
+    // SNARE DRY: the snare roll must never go through the echo or reverb (an echo of a roll puts
+    // extra hits off the beat). Silent input, nothing but the snare: the output with every Space
+    // type at full must be bit-identical to the output with Space off, for every roll type, and
+    // silent until the first hit (+ latency). Also every hit is on a straight 1/8..1/32 line.
+    Result checkSnareDry()
+    {
+        Result res;
+        int runs = 0, hitsAll = 0;
+        auto run = [&] (int snType, int spType, std::vector<float>& out, std::vector<juce::int64>& hits, int& lat)
+        {
+            SkyliftProcessor proc;
+            TestHead head;
+            proc.setPlayHead (&head);
+            proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+            setChoice (proc, "preset", 1.f);
+            proc.handleUpdateNowIfNeeded();
+            proc.prepareToPlay (kRate, kBlock);
+            for (auto* id : { "fType", "rMode", "sType", "iType" }) setChoice (proc, id, 0.f);
+            for (auto* id : { "filter", "repeat", "riser", "impact", "build" }) setChoice (proc, id, 0.f);
+            setChoice (proc, "autoBars", 1.f);         // 2 bars
+            setChoice (proc, "snType", (float) snType);
+            setChoice (proc, "snare", 1.f);
+            setChoice (proc, "spType", (float) spType);
+            setChoice (proc, "space", spType > 0 ? 1.f : 0.f);
+            lat = proc.getLatencySamples();
+            const juce::int64 total = (juce::int64) std::llround (8.0 * kSpb) + lat;
+            juce::AudioBuffer<float> buf (2, kBlock);
+            juce::MidiBuffer midi;
+            int seen = 0;
+            for (juce::int64 pos = 0; pos < total; pos += kBlock)
+            {
+                if (pos == 0)
+                {
+                    auto* a = proc.apvts.getParameter ("autoStart");
+                    a->setValueNotifyingHost (a->getValue() > 0.5f ? 0.f : 1.f);
+                }
+                buf.clear();
+                head.ppq = (double) pos / kSpb; head.playing = true;
+                proc.processBlock (buf, midi);
+                for (int s = 0; s < kBlock; ++s) out.push_back (buf.getSample (0, s) + buf.getSample (1, s));
+                const int h = proc.snareHits.load();
+                for (; seen < h; ++seen) hits.push_back (proc.snareHitLog[seen % 256]);
+            }
+            out.resize ((size_t) total);
+        };
+        for (int sn = 1; sn <= 5; ++sn)
+        {
+            std::vector<float> ref; std::vector<juce::int64> refHits; int lat = 0;
+            run (sn, 0, ref, refHits, lat);
+            if (refHits.empty()) { res.fail ("roll " + juce::String (sn) + ": no hits"); continue; }
+            hitsAll += (int) refHits.size();
+            for (auto h : refHits)
+            {
+                const double beat = (double) h / kSpb;
+                const double d = beat - std::floor (beat / 0.125 + 1.0e-6) * 0.125;
+                if (d > 1.0 / kSpb + 1.0e-9) { res.fail ("roll " + juce::String (sn) + ": hit off the 1/32 grid at beat " + juce::String (beat, 5)); break; }
+            }
+            for (size_t i = 0; i < (size_t) (refHits.front() + lat) && i < ref.size(); ++i)
+                if (ref[i] != 0.f) { res.fail ("roll " + juce::String (sn) + ": sound before the first hit"); break; }
+            for (int sp : { 1, 2, 3, 4, 5 })
+            {
+                std::vector<float> o; std::vector<juce::int64> oh; int l2 = 0;
+                run (sn, sp, o, oh, l2);
+                ++runs;
+                if (oh != refHits) { res.fail ("roll " + juce::String (sn) + " space " + juce::String (sp) + ": hits moved"); continue; }
+                float worst = 0.f; size_t at = 0;
+                for (size_t i = 0; i < o.size(); ++i)
+                    if (std::abs (o[i] - ref[i]) > worst) { worst = std::abs (o[i] - ref[i]); at = i; }
+                if (worst > 1.0e-6f)
+                    res.fail ("roll " + juce::String (sn) + " space " + juce::String (sp) + ": snare changed by the space effect at beat "
+                              + juce::String ((double) at / kSpb, 3));
+            }
+        }
+        res.notes << runs << " runs, " << hitsAll << " hits: every hit on a straight 1/32 line, the roll dry (no echo or reverb of a hit)";
+        return res;
+    }
 }
 
 
@@ -1225,6 +1302,13 @@ int main (int argc, char** argv)
         std::printf ("\n%s\n", line.toRawUTF8());
         report << line << "\n";
         if (! tm.ok) ++failures;
+    }
+    {
+        auto sd = checkSnareDry();
+        const auto line = juce::String ("SNARE DRY (no echo, on the grid)  ") + (sd.ok ? "OK    " : "FAIL  ") + sd.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! sd.ok) ++failures;
     }
     {
         auto k = checkKeys();

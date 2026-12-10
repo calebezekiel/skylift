@@ -66,7 +66,7 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 - **Drop** (no button; it is a parameter for MIDI or automation): ends a build early and fires the impact on the next line.
 - **Filter Rise / Beat Repeat / Snare Roll / Swoosh / Impact / Space**: how much of each part you hear. Each has a dropdown to pick its style.
 - **Beat Repeat** starts on the first beat of the build. It keeps speeding up all the way to the end, and stays punchy: half of it skips the rising filter. "Accelerating" goes 1 beat, 1/2, 1/4, 1/8; "Half-bar accelerating" starts at 2 beats for long builds; "Accelerating + pitch up" also rises in pitch up to an octave.
-- **Snare Roll**: Classic (1/4, 1/8, 1/16, 1/32), Smooth (more, smaller steps: 1/4, 1/8, 1/8 triplets, 1/16, 1/16 triplets, 1/32), Clap, Trap (8ths, triplets, 16ths, 32nds) and Tight. It gets louder and higher as the build rises and stops for the drop.
+- **Snare Roll**: Classic (1/4, 1/8, 1/16, 1/32), Smooth (8ths sooner, longer on 16ths: 1/4, 1/8, 1/16, 1/32), Clap, Trap (8ths, 16ths, 32nds) and Tight. Every hit is a straight note exactly on the song's grid (no triplets), and the roll is kept dry: the Space echo and reverb never repeat a hit, so no snare ever lands off the beat. It gets louder and higher as the build rises and stops for the drop.
 - **Space**: reverb rise, ping-pong echo rise, narrow (stereo closes toward mono so the drop hits wide), or combinations.
 - **Curve**: how the build speeds up.
 - The sparkles drift on their own when nothing is playing and dance to the audio going into the plugin.
