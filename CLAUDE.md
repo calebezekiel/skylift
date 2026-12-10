@@ -28,7 +28,7 @@ This Mac has no Command Line Tools, so `git` does not work. Use the official `gh
 - `Source/PortalView.h`: the sparkle field. `Source/SkyliftLookAndFeel.h`: knobs, buttons, dropdowns.
 - `Source/Themes.h`: 14 color schemes (generated data). `Source/Presets.h`: the 60 presets.
 - `tests/SkyliftCheck.cpp`: headless check run by the `check` job. It plays every preset through a test loop, checks timing (repeat and snare start on the first beat, drop on the bar; ON THE GRID: every sharp hit in the real output of every preset is on a straight 1/32 line; SNARE DRY: the roll is never echoed or reverbed and every hit is on a straight 1/32 line), levels and NaNs, and uploads `Skylift-Check` and runs it twice (results.txt must match). It also covers every preset at every length, 4 sample rates x 8 block sizes x 6 tempos x 3 meters, host events mid-build (second press, preset change, bypass, stop, loop, jump), and renders every preset at 2 and 4 bars (Skylift-Renders artifact). Skylift-Check holds report.txt, results.txt and the interface PNGs. pluginval (strictness 10) runs on the Mac AU/VST3 and Windows VST3 in the pluginval-* jobs. Read report.txt after every change to the DSP or presets.
-- The Mac job runs on `macos-15-intel` because the arm64 `macos-latest` pool repeatedly failed to pick up jobs. It still builds a universal plugin.
+- The Mac job runs on `macos-15-intel` because the arm64 `macos-latest` pool repeatedly failed to pick up jobs. It builds for Intel Macs only (x86_64), as the owner needs.
 - Plugin IDs (must not change once users have projects): manufacturer `Sklb`, plugin `Skl1`.
 
 ## Master-bus rules (keep these when changing the DSP)

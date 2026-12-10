@@ -7,7 +7,7 @@ on:
 jobs:
   mac:
     # Intel runner: the arm64 macos-latest pool repeatedly failed to pick up the job.
-    # Still builds a universal (arm64 + x86_64) plugin.
+    # Builds for Intel Macs only (x86_64), which is all that is needed.
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
@@ -15,7 +15,7 @@ jobs:
       - name: Configure
         run: >
           cmake -B build -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_ARCHITECTURES="x86_64"
           -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
 
       - name: Build
