@@ -889,8 +889,9 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             for (int c = 0; c < numCh; ++c)
             {
                 const float st = (stut[c][(size_t) i0] * (1.f - fr) + stut[c][(size_t) i1] * fr) * stutGain;
-                // a quarter of the live track stays under the repeat, so it can never go silent
-                x[c] = in[c] * (1.f - 0.75f * mixAmt) + st * mixAmt * (1.f - pt);
+                // a clean repeat: the live track is replaced, not layered under it (two patterns at
+                // once sound out of time)
+                x[c] = in[c] * (1.f - mixAmt) + st * mixAmt * (1.f - pt);
                 if (pt > 0.f)
                     punch[c] = punchHp.processSample (c, st * mixAmt * pt);
             }
@@ -1047,46 +1048,25 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             out[c] = noise + tones; // the snare is added after the space (below)
         }
 
-        // ---- level guard: the music (filtered track + repeat) never falls more than 6 dB below the
-        // dry track. If the filter or a quiet repeat slice would take it lower, it is first turned
-        // up (by up to 6 dB), and whatever is still missing is made up by blending the unfiltered
-        // track back in, so the sound never drops out and nothing is boosted into the limiter ----
+        // ---- level makeup: if the rising filter takes the music more than 6 dB under the dry track,
+        // it is turned up (by up to 6 dB). Only the build's own sound is turned up: the dry track is
+        // never mixed back in (that layered the original drums over the repeat, out of time) ----
         {
-            float eIn = 0.f, eMus = 0.f, eX = 0.f;
+            float eIn = 0.f, eMus = 0.f;
             for (int c = 0; c < numCh; ++c)
             {
                 eIn  += in[c] * in[c];
                 eMus += music[c] * music[c];
-                eX   += x[c] * x[c];
             }
             guardIn  += (eIn  > guardIn  ? guardFast : guardA) * (eIn  - guardIn);
             guardMus += (eMus > guardMus ? guardFast : guardA) * (eMus - guardMus);
-            guardX   += (eX   > guardX   ? guardFast : guardA) * (eX   - guardX);
-            float wantG = 1.f, wantK = 0.f;
+            float wantG = 1.f;
             const float target = 0.25f * guardIn; // (-6 dB)^2 of the dry level
             if (b > 1.0e-6f && guardIn > 1.0e-10f && guardMus < target)
-            {
-                wantG = guardMus > 1.0e-12f ? juce::jlimit (1.f, 2.f, std::sqrt (target / guardMus)) : 2.f;
-                const float rest = target - wantG * wantG * guardMus;
-                if (rest > 0.f && guardX > 1.0e-12f)
-                    wantK = juce::jmin (1.f, std::sqrt (rest / guardX));
-            }
+                wantG = guardMus > 1.0e-12f ? juce::jlimit (1.f, 2.f, std::sqrt (target / guardMus)) : 1.f;
             guardG += (wantG > guardG ? guardAtk : guardRel) * (wantG - guardG);
-            guardK += (wantK > guardK ? guardAtk : guardRel) * (wantK - guardK);
-            // then check the real result: near the cutoff the filtered and dry signals can partly cancel.
-            // If the output is still more than 6 dB under the track, crossfade towards the dry track
-            // (quickly), and back out only once it is within 3 dB (slowly). A crossfade never makes
-            // it louder than the track, so it adds nothing for the limiter.
-            if (b > 1.0e-6f && guardIn > 1.0e-10f && guardOut < target)  guardD += guardAtk * (1.f - guardD);
-            else if (b <= 1.0e-6f || guardOut > 0.5f * guardIn)              guardD -= guardRel * 0.5f * guardD;
-            float eOut = 0.f;
             for (int c = 0; c < numCh; ++c)
-            {
-                const float g = (music[c] * guardG + x[c] * guardK) * (1.f - guardD) + in[c] * guardD;
-                eOut += g * g;
-                out[c] += g;
-            }
-            guardOut += guardO * (eOut - guardOut);
+                out[c] += music[c] * guardG;
         }
 
         // ---- space: ping-pong echo, reverb, stereo narrowing ----
