@@ -133,14 +133,14 @@ void SkyliftEditor::setThemeIndex (int idx)
     build.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a1));
     filter.setColour (juce::Slider::rotarySliderFillColourId, C (TC::a1));
     repeat.setColour (juce::Slider::rotarySliderFillColourId, C (TC::a1));
-    riser.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a2));
-    impact.setColour (juce::Slider::rotarySliderFillColourId, C (TC::a2));
+    riser.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a1));
+    impact.setColour (juce::Slider::rotarySliderFillColourId, C (TC::a1));
     snare.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a1));
-    space.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a2));
+    space.setColour  (juce::Slider::rotarySliderFillColourId, C (TC::a1));
 
     startBtn.getProperties().set ("accent", (juce::int64) C (TC::a1).getARGB());
-    startBtn.setColour (juce::TextButton::textColourOffId, C (TC::onA1));
-    startBtn.setColour (juce::TextButton::textColourOnId,  C (TC::onA1));
+    startBtn.setColour (juce::TextButton::textColourOffId, C (TC::text2));
+    startBtn.setColour (juce::TextButton::textColourOnId,  C (TC::text2));
 
     // setColour makes each control refresh its cached text colours
     for (auto* s : { &filter, &repeat, &riser, &impact, &snare, &space })
@@ -351,8 +351,8 @@ void SkyliftEditor::drawLogo (juce::Graphics& g)
     const auto C = [this] (TC::ThemeColour c) { return laf.col (c); };
 
     // mark: a hexagon split into two linked halves, like an S
-    const Point<float> m (480.f * sc, 31.f * sc);
-    const float r = 15.f * sc;
+    const Point<float> m (480.f * sc, 27.f * sc);
+    const float r = 13.f * sc;
     auto hexPt = [&] (int k, float dx, float dy)
     {
         const float a = MathConstants<float>::pi / 3.f * (float) k - MathConstants<float>::pi / 2.f;
@@ -373,14 +373,14 @@ void SkyliftEditor::drawLogo (juce::Graphics& g)
     }
 
     // wordmark: wide, chrome
-    Font f (FontOptions (31.f * sc));
+    Font f (FontOptions (29.f * sc));
     f.setExtraKerningFactor (0.30f);
     GlyphArrangement ga;
     ga.addLineOfText (f, "SKYLIFT", 0.f, 0.f);
     Path word;
     ga.createPath (word);
     const auto wb = word.getBounds();
-    word.applyTransform (AffineTransform::translation (480.f * sc - wb.getCentreX(), 76.f * sc));
+    word.applyTransform (AffineTransform::translation (480.f * sc - wb.getCentreX(), 70.f * sc));
     const auto wb2 = word.getBounds();
     g.setColour (C (TC::a1).withAlpha (0.18f));
     g.strokePath (word, PathStrokeType (4.f * sc));
@@ -396,7 +396,7 @@ void SkyliftEditor::drawLogo (juce::Graphics& g)
     g.setColour (C (TC::muted));
     g.drawText (String ("RISE  ") + String::charToString ((juce_wchar) 0x2022) + "  DROP  "
                     + String::charToString ((juce_wchar) 0x2022) + "  REPEAT",
-                Rectangle<float> (330.f * sc, 80.f * sc, 300.f * sc, 14.f * sc), Justification::centred);
+                Rectangle<float> (330.f * sc, 75.f * sc, 300.f * sc, 13.f * sc), Justification::centred);
 }
 
 void SkyliftEditor::renderBackground (float physScale)
@@ -459,17 +459,34 @@ void SkyliftEditor::renderBackground (float physScale)
     {
         Path path;
         path.startNewSubPath (p);
-        const int steps = 7;
+        const int steps = 12;
         for (int k = 0; k < steps; ++k)
         {
-            ang += (rnd.nextFloat() - 0.5f) * 1.1f;
+            ang += (rnd.nextFloat() - 0.5f) * 1.5f;
             p += Point<float> (std::cos (ang), std::sin (ang)) * (len / (float) steps);
             path.lineTo (p);
+            if (k > 3 && rnd.nextFloat() < 0.25f) // a short fork
+            {
+                Path fk;
+                fk.startNewSubPath (p);
+                float fa = ang + (rnd.nextBool() ? 0.8f : -0.8f);
+                Point<float> q = p;
+                for (int j = 0; j < 4; ++j)
+                {
+                    fa += (rnd.nextFloat() - 0.5f) * 1.4f;
+                    q += Point<float> (std::cos (fa), std::sin (fa)) * (len * 0.06f);
+                    fk.lineTo (q);
+                }
+                g.setColour (a1.withAlpha (0.6f));
+                g.strokePath (fk, PathStrokeType (0.6f * sc));
+            }
         }
-        g.setColour (a1.withAlpha (light ? 0.10f : 0.14f));
-        g.strokePath (path, PathStrokeType (4.f * sc));
-        g.setColour (a1.brighter (0.5f).withAlpha (light ? 0.45f : 0.55f));
-        g.strokePath (path, PathStrokeType (0.9f * sc));
+        g.setColour (a1.withAlpha (light ? 0.12f : 0.22f));
+        g.strokePath (path, PathStrokeType (3.5f * sc));
+        g.setColour (a1.brighter (0.4f).withAlpha (0.8f));
+        g.strokePath (path, PathStrokeType (1.0f * sc));
+        g.setColour ((light ? a1 : C (TC::text2)).withAlpha (0.85f));
+        g.strokePath (path, PathStrokeType (0.45f * sc));
         return depth;
     };
     for (int i = 0; i < 6; ++i)
@@ -479,10 +496,10 @@ void SkyliftEditor::renderBackground (float physScale)
             bolt ({ c.getX() + rnd.nextFloat() * c.getWidth(), c.getY() + rnd.nextFloat() * c.getHeight() },
                   rnd.nextFloat() * MathConstants<float>::twoPi, (30.f + rnd.nextFloat() * 50.f) * sc, 0);
         }
-    for (int n = 0; n < 16; ++n)
+    for (int n = 0; n < 12; ++n)
     {
         const float ang = rnd.nextFloat() * MathConstants<float>::twoPi;
-        const Point<float> c (480.f * sc + std::cos (ang) * 175.f * sc, 294.f * sc + std::sin (ang) * 175.f * sc);
+        const Point<float> c (480.f * sc + std::cos (ang) * 172.f * sc, 294.f * sc + std::sin (ang) * 172.f * sc);
         bolt (c, ang + (rnd.nextFloat() - 0.5f), (30.f + rnd.nextFloat() * 60.f) * sc, 0);
     }
 
@@ -523,20 +540,20 @@ void SkyliftEditor::renderBackground (float physScale)
 
     // outer frame with the header plate behind the logo
     frame (chamfer (R (6.f, 6.f, 948.f, 628.f), 24.f * sc), 4.f * sc, 0.7f);
+    frame (chamfer (panel, 18.f * sc), 3.f * sc, 0.75f);
     {
         Path plate;
         plate.startNewSubPath (R (392.f, 6.f, 0, 0).getPosition());
         plate.lineTo (R (568.f, 6.f, 0, 0).getPosition());
         plate.lineTo (R (594.f, 40.f, 0, 0).getPosition());
-        plate.lineTo (R (566.f, 104.f, 0, 0).getPosition());
-        plate.lineTo (R (394.f, 104.f, 0, 0).getPosition());
+        plate.lineTo (R (566.f, 96.f, 0, 0).getPosition());
+        plate.lineTo (R (394.f, 96.f, 0, 0).getPosition());
         plate.lineTo (R (366.f, 40.f, 0, 0).getPosition());
         plate.closeSubPath();
-        g.setGradientFill (ColourGradient (C (TC::panelB), 0.f, 6.f * sc, C (TC::bg0), 0.f, 104.f * sc, false));
+        g.setGradientFill (ColourGradient (C (TC::panelB), 0.f, 6.f * sc, C (TC::bg0), 0.f, 96.f * sc, false));
         g.fillPath (plate);
         frame (plate, 3.f * sc, 0.8f);
     }
-    frame (chamfer (panel, 18.f * sc), 3.f * sc, 0.75f);
 
     // corner glints
     for (auto c : { Point<float> (12.f, 12.f), Point<float> (948.f, 12.f), Point<float> (12.f, 628.f), Point<float> (948.f, 628.f) })
@@ -638,10 +655,14 @@ void SkyliftEditor::drawSpectrum (juce::Graphics& g, juce::Rectangle<float> area
                                      : std::exp (-std::pow ((t - 0.5f) * 4.f, 2.f));
         const float rnd = 0.35f + 0.65f * hash01 (i, seed);
         const float wob = 0.55f + 0.45f * std::sin (specT * (2.f + 5.f * hash01 (i, seed + 1)) + 6.f * hash01 (i, seed + 2));
-        const float v = env * rnd * (0.30f + 0.70f * specLv * wob);
+        const float v = env * rnd * (0.55f + 0.45f * (0.4f + 0.6f * specLv) * wob);
         const float hh = jmax (1.f * sc, area.getHeight() * v);
         const auto bar = Rectangle<float> (area.getX() + (float) i * bw, area.getBottom() - hh, bw * 0.55f, hh);
-        g.setGradientFill (ColourGradient (sp, 0.f, area.getY(), a1, 0.f, area.getBottom(), false));
+        g.setColour (a1.withAlpha (0.18f));
+        g.fillRect (bar.expanded (1.2f * sc, 0.f));
+        ColourGradient bg (sp.brighter (0.3f), 0.f, area.getY(), a1.brighter (0.2f), 0.f, area.getBottom(), false);
+        bg.addColour (0.75, a1);
+        g.setGradientFill (bg);
         g.fillRect (bar);
     }
     // a soft glow line along the base
