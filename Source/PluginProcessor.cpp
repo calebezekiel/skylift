@@ -311,10 +311,11 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sampleIdx = 0;
     rng.setSeed (0x5ce1f7); // same output every time (renders match, and the check can compare runs)
     wasPlaying = false;
-    guardIn = guardMus = guardX = 0.f; guardG = 1.f; guardK = 0.f;
+    guardIn = guardMus = guardX = guardOut = 0.f; guardG = 1.f; guardK = 0.f;
     guardA   = (float) (1.0 - std::exp (-1.0 / (0.05 * sr)));  // 50 ms level follower
     guardAtk = (float) (1.0 - std::exp (-1.0 / (0.005 * sr))); // boost comes in over 5 ms (a kick the filter removes is caught at once)
     guardFast = (float) (1.0 - std::exp (-1.0 / (0.003 * sr))); // the followers rise in 3 ms, fall over 50 ms
+    guardO = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));     // 10 ms follower of the guard's own output
     guardRel = (float) (1.0 - std::exp (-1.0 / (0.15 * sr)));  // and backs off over 150 ms
     resetLimiter();
     activeSm.reset (sr, 0.01);
@@ -790,7 +791,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             }
             dPos = (dPos + 1) % la;
             ++sampleIdx;
-            if (! wasIdle) { resetLimiter(); guardG = 1.f; guardK = 0.f; guardIn = guardMus = guardX = 0.f; wasIdle = true; }
+            if (! wasIdle) { resetLimiter(); guardG = 1.f; guardK = 0.f; guardIn = guardMus = guardX = guardOut = 0.f; wasIdle = true; }
             continue;
         }
         wasIdle = false;
@@ -1067,10 +1068,19 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 if (rest > 0.f && guardX > 1.0e-12f)
                     wantK = juce::jmin (1.f, std::sqrt (rest / guardX));
             }
+            // check the real result too: near the cutoff the filtered and dry signals partly cancel, so
+            // if the output itself is still more than 6 dB under the track, bring the whole dry track in
+            if (b > 1.0e-6f && guardIn > 1.0e-10f && guardOut < target) { wantG = 1.f; wantK = 1.f; }
             guardG += (wantG > guardG ? guardAtk : guardRel) * (wantG - guardG);
             guardK += (wantK > guardK ? guardAtk : guardRel) * (wantK - guardK);
+            float eOut = 0.f;
             for (int c = 0; c < numCh; ++c)
-                out[c] += music[c] * guardG + x[c] * guardK;
+            {
+                const float g = music[c] * guardG + x[c] * guardK;
+                eOut += g * g;
+                out[c] += g;
+            }
+            guardOut += guardO * (eOut - guardOut);
         }
 
         // ---- space: ping-pong echo, reverb, stereo narrowing ----
