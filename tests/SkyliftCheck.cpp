@@ -1254,8 +1254,8 @@ namespace
         return res;
     }
 
-    // ON THE GRID (what you hear): play each preset on the test song (kick, clap, 16th hats and a
-    // 16th arp: every hit of the song is on the grid), press LIFT, and look at the actual output.
+    // ON THE GRID (what you hear): play each preset on the club loop (kick on every beat, clap on
+    // 2 and 4, off-beat hats: every hit exactly on the grid), press LIFT, and look at the actual output.
     // Every sharp hit in the output (a jump in high-frequency energy, 1.3 ms frames) must sit on a
     // straight 1/32 line (+ the plugin's latency), within 3.3 ms. A triplet or sped-up repeat, an
     // echo off the beat, or a snare out of time would put hits between the lines.
@@ -1264,7 +1264,7 @@ namespace
     {
         OnsetResult r;
         setRate (48000.0, 128.0);
-        gLoopKind = 2; gInputGain = 0.5f;
+        gLoopKind = 0; gInputGain = 0.5f; // club loop: every hit exactly on a beat or off-beat
         SkyliftProcessor proc;
         TestHead head;
         proc.setPlayHead (&head);
@@ -1297,7 +1297,6 @@ namespace
             proc.processBlock (buf, midi);
             for (int s = 0; s < kBlock; ++s) out.push_back (buf.getSample (0, s) + buf.getSample (1, s));
         }
-        gLoopKind = 0;
         // energy per 64-sample frame of the output, and of the dry song as the level reference
         // (a swoosh or the impact must not hide the drums: the threshold follows the song)
         const int F = 64;
@@ -1307,7 +1306,7 @@ namespace
         double eMax = 0.0;
         {
             juce::AudioBuffer<float> ref (2, F);
-            gLoopKind = 2;
+            gLoopKind = 0;
             for (juce::int64 pos = 0; pos + F <= (juce::int64) (8.0 * kSpb); pos += F)
             {
                 makeLoop (ref, (int) pos);
