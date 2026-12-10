@@ -1253,6 +1253,107 @@ namespace
         res.notes << runs << " runs, " << hitsAll << " hits: every hit on a straight 1/32 line, the roll dry (no echo or reverb of a hit)";
         return res;
     }
+
+    // ON THE GRID (what you hear): play each preset on the test song (kick, clap, 16th hats and a
+    // 16th arp: every hit of the song is on the grid), press LIFT, and look at the actual output.
+    // Every sharp hit in the output (a jump in high-frequency energy, 1.3 ms frames) must sit on a
+    // straight 1/32 line (+ the plugin's latency), within 3.3 ms. A triplet or sped-up repeat, an
+    // echo off the beat, or a snare out of time would put hits between the lines.
+    struct OnsetResult { int onsets = 0, off = 0; double firstOffBeat = -1.0, firstOffDb = 0.0; };
+    OnsetResult onsetsFor (int preset, int forceRepeat)
+    {
+        OnsetResult r;
+        setRate (48000.0, 128.0);
+        gLoopKind = 2; gInputGain = 0.5f;
+        SkyliftProcessor proc;
+        TestHead head;
+        proc.setPlayHead (&head);
+        proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+        setChoice (proc, "preset", (float) (preset + 1));
+        proc.handleUpdateNowIfNeeded();
+        proc.prepareToPlay (kRate, kBlock);
+        setChoice (proc, "autoBars", 2.f); // 4 bars
+        if (forceRepeat >= 0) { setChoice (proc, "rMode", (float) forceRepeat); setChoice (proc, "repeat", 1.f); }
+        const int lat = proc.getLatencySamples();
+        const juce::int64 total = (juce::int64) std::llround (24.0 * kSpb) + lat;
+        juce::AudioBuffer<float> buf (2, kBlock);
+        juce::MidiBuffer midi;
+        buf.setSize (2, 0, false, false, true);
+        proc.processBlock (buf, midi);
+        std::vector<float> out;
+        bool pressed = false;
+        for (juce::int64 pos = 0; pos < total; pos += kBlock)
+        {
+            const double ppq = (double) pos / kSpb;
+            if (! pressed && ppq >= 4.0)
+            {
+                auto* a = proc.apvts.getParameter ("autoStart");
+                a->setValueNotifyingHost (a->getValue() > 0.5f ? 0.f : 1.f);
+                pressed = true;
+            }
+            buf.setSize (2, kBlock, false, false, true);
+            makeLoop (buf, (int) pos);
+            head.ppq = ppq; head.playing = true;
+            proc.processBlock (buf, midi);
+            for (int s = 0; s < kBlock; ++s) out.push_back (buf.getSample (0, s) + buf.getSample (1, s));
+        }
+        gLoopKind = 0;
+        // high-frequency energy per 64-sample frame
+        const int F = 64;
+        std::vector<double> e (out.size() / F, 0.0);
+        for (size_t k = 0; k < e.size(); ++k)
+            for (int i = 0; i < F; ++i)
+            {
+                const size_t j = k * F + (size_t) i;
+                const double d = j > 0 ? (double) out[j] - (double) out[j - 1] : 0.0;
+                e[k] += d * d;
+            }
+        double eMax = 0.0;
+        for (double v : e) eMax = std::max (eMax, v);
+        const double unit = 0.125 * kSpb; // samples per 1/32 note
+        const size_t k0 = (size_t) (2.0 * kSpb / F), k1 = e.size();
+        for (size_t k = std::max<size_t> (k0, 5); k < k1; ++k)
+        {
+            double prev = 0.0;
+            for (size_t q = k - 4; q < k; ++q) prev = std::max (prev, e[q]);
+            if (e[k] < 0.05 * eMax || e[k] < 4.0 * prev) continue; // only strong, sharp hits
+            ++r.onsets;
+            const double c = (double) (k * F) + 0.5 * F - lat;
+            const double dist = std::abs (c - std::round (c / unit) * unit);
+            if (dist > 160.0)
+            {
+                if (r.off == 0) { r.firstOffBeat = c / kSpb; r.firstOffDb = 10.0 * std::log10 (e[k] / eMax); }
+                ++r.off;
+            }
+        }
+        return r;
+    }
+
+    Result checkOnsets()
+    {
+        Result res;
+        int onsets = 0, failed = 0;
+        for (int i = 0; i < kNumPresets; ++i)
+        {
+            const auto r = onsetsFor (i, -1);
+            onsets += r.onsets;
+            if (r.onsets == 0) { res.fail (juce::String (kPresets[i].name) + ": no hits found"); ++failed; }
+            else if (r.off > 0)
+            {
+                ++failed;
+                res.fail (juce::String (kPresets[i].name) + ": " + juce::String (r.off) + " of " + juce::String (r.onsets)
+                          + " hits off the grid (first at beat " + juce::String (r.firstOffBeat, 3) + ", "
+                          + juce::String (r.firstOffDb, 1) + " dB)");
+            }
+        }
+        // the detector must catch the problem it is there for: a triplet repeat is off a straight grid
+        const auto bad = onsetsFor (0, 2);
+        if (bad.off == 0) res.fail ("detector did not flag a triplet repeat");
+        res.notes << (kNumPresets - failed) << "/" << kNumPresets << " presets: all " << onsets
+                  << " hits in the output on a straight 1/32 line (within 3.3 ms); detector check: a triplet repeat shows "
+                  << bad.off << " off-grid hits";
+        return res;
+    }
 }
 
 
@@ -1305,6 +1406,13 @@ int main (int argc, char** argv)
         std::printf ("\n%s\n", line.toRawUTF8());
         report << line << "\n";
         if (! tm.ok) ++failures;
+    }
+    {
+        auto og = checkOnsets();
+        const auto line = juce::String ("ON THE GRID (what you hear)       ") + (og.ok ? "OK    " : "FAIL  ") + og.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! og.ok) ++failures;
     }
     {
         auto sd = checkSnareDry();

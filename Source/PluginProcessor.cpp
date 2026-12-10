@@ -543,7 +543,11 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const double spb = juce::jmin (60.0 / bpm * sr, 2.5 * sr); // samples per quarter note
     const double pps = 1.0 / spb;                       // quarter notes per sample
     const double ppq0 = synced ? hostPpq : freePpq;     // beat position of sample 0
-    const double gridRef = (synced && haveBar) ? lastBarStart : 0.0;
+    // Bars and beats are counted from the song start (beat 0 = bar 1), the one value every DAW
+    // reports the same way. The host's "last bar start" is not used: hosts differ in how they report
+    // it (and some get it wrong), and any error there would move every hit off the beat.
+    const double gridRef = 0.0;
+    juce::ignoreUnused (lastBarStart, haveBar);
 
     // Detect a transport jump (relocate / loop) so we don't mistake it for a grid line
     const bool jumped = ! havePrev || justStarted || std::abs (ppq0 - expectedPpq) > 4.0 * pps * n + 1.0e-6;
@@ -1007,7 +1011,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             echoWet = (spType == 2 || spType == 5) ? sp * (spType == 5 ? 0.45f : 0.6f) : 0.f;
             // the music steps back as the wash grows, so the space replaces level instead of adding it
             spaceDuck = 1.f - 0.35f * juce::jmin (1.f, revWet + echoWet);
-            echoFb  = 0.30f + 0.35f * bs;
+            echoFb  = 0.25f + 0.25f * bs;
             width   = (spType == 3 || spType == 4) ? 1.f - 0.9f * spaceAmt * bs : 1.f;
         }
 
@@ -1093,8 +1097,8 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 out[c] *= spaceDuck;
             if (spType == 2 || spType == 5)
             {
-                // dotted-8th ping-pong echo, darkened in the feedback path
-                const int D = juce::jlimit (1, echoSize - 1, (int) std::lround (0.75 * spb));
+                // quarter-note ping-pong echo (every repeat lands on a beat), darkened in the feedback path
+                const int D = juce::jlimit (1, echoSize - 1, (int) std::lround (spb));
                 const int rd = (echoPos - D + echoSize) % echoSize;
                 const float lpC = 0.35f;
                 float rdv[kMaxCh] = { 0.f, 0.f };
