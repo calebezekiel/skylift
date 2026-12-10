@@ -37,7 +37,7 @@ The Mac job also runs Apple's `auval` check on the Audio Unit. Open the "Check t
 
 ## Colour schemes
 
-Click the logo or the Skylift name to see all 14 color schemes by name (Patriot is white with deep blues), and to pick a window size. Your choice is saved with your project.
+Click the logo, the waveform icon or the gear icon (top right) to see all 14 color schemes by name (Patriot is white with deep blues); the power icon lights up while Skylift is working on the audio, and to pick a window size. Your choice is saved with your project.
 
 ## Resizing
 

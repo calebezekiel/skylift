@@ -24,7 +24,7 @@ This Mac has no Command Line Tools, so `git` does not work. Use the official `gh
 ## Layout
 
 - `Source/PluginProcessor.*`: parameters, DSP, host-beat-grid timing, quantized Lift (auto build) and Drop.
-- `Source/PluginEditor.*`: the interface (960x810 design, scales by width), logo, color menu, window-size menu.
+- `Source/PluginEditor.*`: the interface (960x640 design, scales by width; static parts cached in bgCache), logo, color menu, window-size menu.
 - `Source/PortalView.h`: the sparkle field. `Source/SkyliftLookAndFeel.h`: knobs, buttons, dropdowns.
 - `Source/Themes.h`: 14 color schemes (generated data). `Source/Presets.h`: the 60 presets.
 - `tests/SkyliftCheck.cpp`: headless check run by the `check` job. It plays every preset through a test loop, checks timing (repeat and snare start on the first beat, drop on the bar), levels and NaNs, and uploads `Skylift-Check` and runs it twice (results.txt must match). It also covers every preset at every length, 4 sample rates x 8 block sizes x 6 tempos x 3 meters, host events mid-build (second press, preset change, bypass, stop, loop, jump), and renders every preset at 2 and 4 bars (Skylift-Renders artifact). Skylift-Check holds report.txt, results.txt and the interface PNGs. pluginval (strictness 10) runs on the Mac AU/VST3 and Windows VST3 in the pluginval-* jobs. Read report.txt after every change to the DSP or presets.
