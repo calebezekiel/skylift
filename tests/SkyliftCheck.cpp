@@ -22,16 +22,19 @@ namespace
     const double kSpb = 60.0 / kBpm * kRate; // samples per beat
     float gInputGain = 0.5f;               // test-loop level: 0.5 = a mix at about -7 dBFS
     double gLoopShift = 0.0;               // semitones: transposes the test loop's bass and chord (0 = A minor)
+    int gLoopKind = 0;                     // 0 = club loop (kick on every beat); 1 = breakdown: no drums, pads ducked
+                                           //     on every beat (sidechain), so the start of each beat is nearly silent
 
     struct TestHead : juce::AudioPlayHead
     {
         double ppq = 0.0;
+        bool playing = true;
         juce::Optional<PositionInfo> getPosition() const override
         {
             PositionInfo i;
             i.setBpm (kBpm);
             i.setTimeSignature (TimeSignature { 4, 4 });
-            i.setIsPlaying (true);
+            i.setIsPlaying (playing);
             i.setPpqPosition (ppq);
             i.setPpqPositionOfLastBarStart (std::floor (ppq / 4.0) * 4.0);
             return i;
@@ -52,15 +55,20 @@ namespace
             const double t = abs / kRate;
 
             float v = 0.f;
-            const double kf = 50.0 + 100.0 * std::exp (-inBeat * 30.0);
-            v += (float) (std::sin (juce::MathConstants<double>::twoPi * kf * inBeat) * std::exp (-inBeat * 9.0) * 0.6);
-            if (beat % 2 == 1)
-                v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-inBeat * 25.0) * 0.25f;
-            v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-tHalf * 60.0) * 0.08f;
+            if (gLoopKind == 0)
+            {
+                const double kf = 50.0 + 100.0 * std::exp (-inBeat * 30.0);
+                v += (float) (std::sin (juce::MathConstants<double>::twoPi * kf * inBeat) * std::exp (-inBeat * 9.0) * 0.6);
+                if (beat % 2 == 1)
+                    v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-inBeat * 25.0) * 0.25f;
+                v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-tHalf * 60.0) * 0.08f;
+            }
+            // breakdown: louder pads, pumped by a sidechain that pulls them nearly silent on every beat
+            const float padGain = gLoopKind == 0 ? 1.f : 2.5f * (float) (0.03 + 0.97 * (1.0 - std::exp (-inBeat * 10.0)));
             for (double f0 : { 55.0, 220.0, 261.6, 329.6 })
             {
                 const double f = f0 * std::pow (2.0, gLoopShift / 12.0);
-                v += (float) std::sin (juce::MathConstants<double>::twoPi * f * t) * (f0 < 100.0 ? 0.12f : 0.05f);
+                v += (float) std::sin (juce::MathConstants<double>::twoPi * f * t) * (f0 < 100.0 ? 0.12f : 0.05f) * padGain;
             }
 
             v *= gInputGain;
@@ -127,6 +135,22 @@ namespace
         long dryN = 0, lateN = 0;
         int stageLate = 0;
         double hitIn = 0.0, hitOut = 0.0; // bright energy just after the drop: input vs output
+        // dropout check: level of every 1/16 note from the start of the build to a bar after the landing,
+        // output vs the same 1/16 of the dry track (the output is compared after the plugin's latency)
+        const int lat = proc->getLatencySamples();
+        const double win = kSpb / 4.0;
+        const int startS = (int) std::lround (startPpq * kSpb);
+        const int nWin = (int) ((dropPpq + 4.0 - startPpq) * 4.0);
+        std::vector<double> wIn ((size_t) nWin, 0.0), wOut ((size_t) nWin, 0.0);
+        auto addWin = [&] (std::vector<double>& w, int firstSample)
+        {
+            for (int s = 0; s < buf.getNumSamples(); ++s)
+            {
+                const int k = (int) std::floor ((firstSample + s - startS) / win);
+                if (k >= 0 && k < nWin)
+                    for (int c = 0; c < 2; ++c) w[(size_t) k] += (double) buf.getSample (c, s) * buf.getSample (c, s);
+            }
+        };
 
         for (int pos = 0; pos < total; pos += kBlock)
         {
@@ -149,9 +173,11 @@ namespace
             const bool hitWindow = head.ppq >= dropPpq - 1.0e-6 && head.ppq < dropPpq + 0.5;
             auto bright = [&] { double e = 0.0; for (int c = 0; c < 2; ++c) for (int s = 1; s < n; ++s) { const double d = buf.getSample (c, s) - buf.getSample (c, s - 1); e += d * d; } return e; };
             if (hitWindow) hitIn += bright();
+            addWin (wIn, pos);
             const auto t0 = juce::Time::getHighResolutionTicks();
             proc->processBlock (buf, midi);
             if (hitWindow) hitOut += bright();
+            addWin (wOut, pos - lat);
             cpuSeconds += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
             minGain = std::min (minGain, proc->limiterMinGain.load());
 
@@ -193,6 +219,21 @@ namespace
         const double blockBeats = kBlock / kSpb + 1.0e-6;
 
         if (bad) res.fail ("NaN/inf in output");
+        if (stopAtFraction > 1.0)
+        {
+            double lowest = 1.0e9; int lowestAt = -1;
+            for (int k = 0; k < nWin; ++k)
+                if (wIn[(size_t) k] > 1.0e-6)
+                {
+                    const double db = 10.0 * std::log10 ((wOut[(size_t) k] + 1.0e-12) / wIn[(size_t) k]);
+                    if (db < lowest) { lowest = db; lowestAt = k; }
+                }
+            const double pct = 100.0 * (lowestAt / 4.0) / (dropPpq - startPpq);
+            const juce::String where = pct <= 100.0 ? juce::String (pct, 0) + "% of the build" : "after the landing";
+            if (lowest < -12.0)
+                res.fail ("sound drops out: a 1/16 note " + juce::String (lowest, 1) + " dB below the track at " + where);
+            res.notes << "quietest 1/16 " << juce::String (lowest, 1) << " dB (" << where << "); ";
+        }
         if (gInputGain > 0.8f && -juce::Decibels::gainToDecibels (minGain) > 6.0f)
             res.fail ("limiter takes off " + juce::String (-juce::Decibels::gainToDecibels (minGain), 1) + " dB (max 6)");
         if (peak > SkyliftProcessor::kCeiling + 1.0e-5f)
@@ -269,6 +310,149 @@ namespace
     // Idle on a loud master: with nothing pressed, the output must be the input, bit for bit,
     // delayed only by the latency the plugin reports to the host. Also measures idle CPU.
     // Then it runs a build and checks that once the drop has rung out, it is bit-exact again.
+    // Timing: where does the impact land? LIFT is pressed at different moments (on bar 1, a hair
+    // after a bar line, late in the first beat, after the first beat, mid-bar, while the transport is
+    // stopped) and through a loop jump, for every length 1-16 bars and for both endings (beat-repeat
+    // final phrase, and no repeat). The rule: the build covers its bars and the impact lands on the 1
+    // of the next bar (a 2-bar build started on bar 1 lands on bar 3). It is measured two ways:
+    // the plugin's own report of the impact sample, and the audio itself (the same run with the
+    // impact turned down to 0: the first output sample that differs is where the impact starts).
+    struct TimingRun { juce::int64 dropSample = -1; std::vector<float> out; int lat = 0; };
+
+    TimingRun runTiming (int preset, int barsIdx, double pressPpq, int stopSamples, double loopAtPpq,
+                         bool impactOn, int total)
+    {
+        TimingRun tr;
+        SkyliftProcessor proc;
+        TestHead head;
+        proc.setPlayHead (&head);
+        proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+        setChoice (proc, "preset", (float) (preset + 1));
+        proc.handleUpdateNowIfNeeded();
+        proc.prepareToPlay (kRate, kBlock);
+        setChoice (proc, "autoBars", (float) barsIdx);
+        if (! impactOn) proc.apvts.getParameter ("impact")->setValueNotifyingHost (0.f);
+        tr.lat = proc.getLatencySamples();
+
+        tr.out.assign ((size_t) total, 0.f);
+        juce::AudioBuffer<float> buf (2, kBlock);
+        juce::MidiBuffer midi;
+        // one empty block first, as in a DAW where the plugin is already running before you press LIFT
+        head.playing = stopSamples == 0;
+        head.ppq = 0.0;
+        buf.setSize (2, 0, false, false, true);
+        proc.processBlock (buf, midi);
+        bool pressed = false;
+        double offset = 0.0; // host ppq = (sample - stopSamples) / kSpb + offset (the loop moves it back)
+        for (int pos = 0; pos < total; pos += kBlock)
+        {
+            const int n = std::min (kBlock, total - pos);
+            buf.setSize (2, n, false, false, true);
+            makeLoop (buf, pos);
+            head.playing = pos >= stopSamples;
+            if (! head.playing)
+                head.ppq = 0.0;
+            else
+            {
+                const double straight = (pos - stopSamples) / kSpb;
+                if (loopAtPpq > 0.0 && offset == 0.0 && straight >= loopAtPpq)
+                    offset = -8.0; // the host loops back exactly 2 bars
+                head.ppq = straight + offset;
+            }
+            const bool pressNow = stopSamples > 0 ? pos == 0 : (! head.playing ? false : head.ppq >= pressPpq);
+            if (! pressed && pressNow)
+            {
+                auto* a = proc.apvts.getParameter ("autoStart");
+                a->setValueNotifyingHost (1.f);
+                pressed = true;
+            }
+            proc.processBlock (buf, midi);
+            for (int s = 0; s < n; ++s)
+                tr.out[(size_t) (pos + s)] = buf.getSample (0, s);
+        }
+        proc.setPlayHead (nullptr);
+        tr.dropSample = proc.dropSample.load();
+        return tr;
+    }
+
+    Result checkTiming()
+    {
+        Result res;
+        int repPreset = 0, plainPreset = -1;
+        for (int i = 0; i < kNumPresets; ++i)
+            if (juce::String (kPresets[i].name) == "Impact Only") plainPreset = i;
+        if (plainPreset < 0) { res.fail ("no Impact Only preset"); return res; }
+
+        struct Case { const char* name; double press; int stopBeats; double loopAt; };
+        const Case cases[] = {
+            { "on bar 1",              0.0, 0, 0.0 },   // pressed right on the first bar line
+            { "a hair after bar 2",    4.0, 0, 0.0 },   // first block after the line (0.005 beats late)
+            { "late in the 1st beat",  4.9, 0, 0.0 },   // still counts from bar 2
+            { "after the 1st beat",    5.3, 0, 0.0 },   // too late: waits for bar 3
+            { "mid-bar",               2.0, 0, 0.0 },   // waits for bar 2
+            { "while stopped",         0.0, 2, 0.0 },   // armed while stopped, then play from bar 1
+            { "through a loop",        2.0, 0, 12.0 },  // a 2-bar loop jump back during the build
+        };
+        static const int kBarsN[5] = { 1, 2, 4, 8, 16 };
+        int passed = 0, total = 0;
+        int worstSamples = 0;
+
+        for (int which = 0; which < 2; ++which)
+        {
+            const int preset = which == 0 ? repPreset : plainPreset;
+            for (int bi = 0; bi < 5; ++bi)
+                for (const auto& cs : cases)
+                {
+                    const int bars = kBarsN[bi];
+                    if (cs.loopAt > 0.0 && bars < 4) continue; // the loop needs a build that is still running at beat 12
+                    ++total;
+                    const int stopSamples = (int) std::ceil (cs.stopBeats * kSpb / kBlock) * kBlock; // play starts on a block
+
+                    // where LIFT was actually pressed (the first block at or after the press point)
+                    double start;
+                    if (stopSamples > 0) start = 0.0;
+                    else
+                    {
+                        const int pressBlock = (int) std::ceil (cs.press * kSpb / kBlock - 1.0e-9) * kBlock;
+                        const double pressAt = pressBlock / kSpb;
+                        const double lineBefore = std::floor (pressAt / 4.0 + 1.0e-9) * 4.0;
+                        start = pressAt - lineBefore <= 1.0 + 1.0e-9 ? lineBefore : lineBefore + 4.0;
+                    }
+                    const double land = start + bars * 4.0; // host beat where the impact must hit
+                    const juce::int64 expect = (juce::int64) std::lround (land * kSpb) + stopSamples;
+                    const int totalSamples = (int) expect + (int) kRate;
+
+                    const auto on  = runTiming (preset, bi, cs.press, stopSamples, cs.loopAt, true,  totalSamples);
+                    const auto off = runTiming (preset, bi, cs.press, stopSamples, cs.loopAt, false, totalSamples);
+
+                    // audio: first sample where the impact changes the output
+                    juce::int64 firstDiff = -1;
+                    for (size_t i = 0; i < on.out.size(); ++i)
+                        if (std::abs (on.out[i] - off.out[i]) > 1.0e-6f) { firstDiff = (juce::int64) i; break; }
+                    double hitEnergy = 0.0;
+                    for (juce::int64 i = expect + on.lat; i < expect + on.lat + 480 && i < (juce::int64) on.out.size(); ++i)
+                    {
+                        const double dlt = on.out[(size_t) i] - off.out[(size_t) i];
+                        hitEnergy += dlt * dlt;
+                    }
+
+                    const bool reportOk = std::llabs (on.dropSample - expect) <= 1;
+                    const bool audioOk = firstDiff >= expect - 1 && firstDiff <= expect + on.lat + 1 && hitEnergy > 1.0e-3;
+                    if (reportOk && audioOk) ++passed;
+                    else
+                        res.fail (juce::String (which == 0 ? "beat repeat" : "no repeat") + ", " + juce::String (bars) + " bars, "
+                                  + cs.name + ": impact at sample " + juce::String (on.dropSample) + " (audio "
+                                  + juce::String (firstDiff) + "), expected " + juce::String (expect) + " = beat "
+                                  + juce::String (land, 2) + " (bar " + juce::String ((int) (land / 4.0) + 1) + ")");
+                    if (on.dropSample >= 0)
+                        worstSamples = std::max (worstSamples, (int) std::llabs (on.dropSample - expect));
+                }
+        }
+        res.notes << passed << "/" << total << " land on the 1 after the build (worst " << worstSamples << " samples off)"
+                  << "; e.g. a 2-bar build pressed on bar 1 lands on bar 3";
+        return res;
+    }
+
     // Song key: the test loop in all 12 keys, through every impact type. After the drop the input goes
     // silent so only the impact sounds; the plugin must find the root, and the boom's measured pitch
     // must sit on that note (within 15 cents).
@@ -460,6 +644,12 @@ int main (int argc, char** argv)
         r.notes << " | HOT INPUT: " << hot.notes.fromFirstOccurrenceOf ("dry peak", true, false).upToFirstOccurrenceOf (", repeat", false, false)
                                                 .upToFirstOccurrenceOf (", drop", false, false);
         if (! hot.ok) r.fail ("on a loud track: " + hot.notes.upToFirstOccurrenceOf ("dry peak", false, false));
+        // third pass on a breakdown (no drums, sidechained pads): the case where a beat repeat can go quiet
+        gLoopKind = 1;
+        auto bd = runPreset (i, nullptr);
+        gLoopKind = 0;
+        r.notes << " | BREAKDOWN: " << bd.notes.fromFirstOccurrenceOf ("quietest", true, false).upToFirstOccurrenceOf (";", false, false);
+        if (! bd.ok) r.fail ("on a breakdown: " + bd.notes.upToFirstOccurrenceOf ("quietest", false, false));
         const auto line = juce::String (i + 1).paddedLeft ('0', 2) + ". " + juce::String (kPresets[i].name).paddedRight (' ', 28)
                           + (r.ok ? "  OK    " : "  FAIL  ") + r.notes;
         std::printf ("%s\n", line.toRawUTF8());
@@ -475,6 +665,13 @@ int main (int argc, char** argv)
         std::printf ("\n%s\n", line.toRawUTF8());
         report << "\n" << line << "\n";
         if (! t.ok) ++failures;
+    }
+    {
+        auto tm = checkTiming();
+        const auto line = juce::String ("TIMING (impact on the 1)          ") + (tm.ok ? "OK    " : "FAIL  ") + tm.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! tm.ok) ++failures;
     }
     {
         auto k = checkKeys();

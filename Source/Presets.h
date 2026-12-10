@@ -81,7 +81,7 @@ inline const BuildPreset kPresets[] =
     { "UK Garage Skip",             5,  2,  2,  4,  3,  2,  3,  2,   0.60f, 1.0f, 0.40f, 0.70f, 0.60f, 0.50f },
     { "Afro House Lift",            1,  8,  2,  1,  3,  1,  3,  2,   0.60f, 1.0f, 0.40f, 0.50f, 0.50f, 0.50f },
     { "Short Sharp Hit",            2,  1,  1,  4,  5,  3,  2,  2,   0.80f, 1.0f, 0.60f, 1.00f, 0.80f, 0.60f },
-    { "Fake-Out Silence",           1,  1,  1,  0,  1,  4,  2,  2,   0.80f, 1.0f, 0.60f, 0.00f, 0.75f, 0.60f },
+    { "Fake-Out (No Drop)",         1,  1,  1,  0,  1,  4,  2,  2,   0.80f, 1.0f, 0.60f, 0.00f, 0.75f, 0.60f },
     // 55-60: single-effect tools, to layer with your own sounds
     { "Snare Roll Only",            0,  0,  0,  0,  1,  0,  0,  2,   0.00f, 0.0f, 0.00f, 0.00f, 0.85f, 0.00f },
     { "Filter Sweep Only",          2,  0,  0,  0,  0,  0,  3,  2,   1.00f, 0.0f, 0.00f, 0.00f, 0.00f, 0.00f },

@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Presets.h"
+#include <limits>
 
 namespace
 {
@@ -23,11 +24,11 @@ namespace
     {
         // boom   f0     f1    fRate env   drive click crash crRate verb  duck
         { 0.00f, 140.f, 45.f, 10.f, 3.0f, 1.0f, 0.0f, 0.00f, 2.0f, 0.00f, 0.0f }, // Off
-        { 0.90f, 150.f, 45.f, 10.f, 2.6f, 3.0f, 0.6f, 0.12f, 4.0f, 0.25f, 0.5f }, // Sub boom
-        { 0.85f, 150.f, 45.f, 10.f, 2.8f, 2.5f, 0.6f, 0.45f, 1.8f, 0.35f, 0.5f }, // Boom + crash
-        { 0.30f, 120.f, 55.f, 12.f, 5.0f, 1.5f, 0.5f, 0.65f, 1.3f, 0.45f, 0.4f }, // Crash
-        { 0.95f, 220.f, 50.f, 28.f, 6.0f, 4.0f, 1.0f, 0.25f, 4.5f, 0.20f, 0.6f }, // Punch
-        { 0.80f, 110.f, 30.f,  4.f, 1.3f, 1.8f, 0.5f, 0.18f, 2.5f, 0.30f, 0.55f }, // Deep drop
+        { 0.90f, 150.f, 45.f, 10.f, 2.6f, 3.0f, 0.6f, 0.12f, 4.0f, 0.25f, 0.3f }, // Sub boom
+        { 0.85f, 150.f, 45.f, 10.f, 2.8f, 2.5f, 0.6f, 0.45f, 1.8f, 0.35f, 0.3f }, // Boom + crash
+        { 0.30f, 120.f, 55.f, 12.f, 5.0f, 1.5f, 0.5f, 0.65f, 1.3f, 0.45f, 0.25f }, // Crash
+        { 0.95f, 220.f, 50.f, 28.f, 6.0f, 4.0f, 1.0f, 0.25f, 4.5f, 0.20f, 0.3f }, // Punch
+        { 0.80f, 110.f, 30.f,  4.f, 1.3f, 1.8f, 0.5f, 0.18f, 2.5f, 0.30f, 0.3f }, // Deep drop
     };
     constexpr float kImpactLevel = 0.75f; // leaves headroom on a loud master
 
@@ -305,6 +306,12 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     boxBuf.assign ((size_t) la, 1.f);
     relCoef = 1.f - std::exp (-1.f / (0.08f * (float) sr)); // 80 ms release
     sampleIdx = 0;
+    rng.setSeed (0x5ce1f7); // same output every time (renders match, and the check can compare runs)
+    wasPlaying = false;
+    guardIn = guardMus = 0.f; guardG = 1.f;
+    guardA   = (float) (1.0 - std::exp (-1.0 / (0.05 * sr)));  // 50 ms level follower
+    guardAtk = (float) (1.0 - std::exp (-1.0 / (0.02 * sr)));  // boost comes in over 20 ms
+    guardRel = (float) (1.0 - std::exp (-1.0 / (0.15 * sr)));  // and backs off over 150 ms
     resetLimiter();
     activeSm.reset (sr, 0.01);
     activeSm.setCurrentAndTargetValue (0.f);
@@ -386,7 +393,34 @@ void SkyliftProcessor::fireImpact()
                 + (im.verb > 0.f ? 2.5 : 0.0));
     crashLp[0] = crashLp[1] = crashLp2[0] = crashLp2[1] = 0.f;
     impactVerb.reset();
+    dropSample.store (sampleIdx);
     dropCount.fetch_add (1);
+}
+
+void SkyliftProcessor::beginBuild (double startPpq, double lenBeats)
+{
+    startPending = false;
+    autoActive = true;
+    autoFrac = 0.0;
+    buildStartPpq = startPpq;
+    buildLen = juce::jmax (0.25, lenBeats);
+    dropLatched = false;
+    finalPhrase = false;
+    resetKeyDetect();
+}
+
+// The transport stopped mid-build: forget it (pressing play again starts clean)
+void SkyliftProcessor::cancelBuild()
+{
+    autoActive = false;
+    autoFrac = 0.0;
+    dropPending = false;
+    finalPhrase = false;
+    stage = 0;
+    snT = 10.0;
+    gapRemaining = 0;
+    autoDropGap = false;
+    stutMixSm.setCurrentAndTargetValue (0.f);
 }
 
 void SkyliftProcessor::startDrop (int iType, int gapSamples)
@@ -455,6 +489,10 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     den = juce::jmax (1, den);
     const bool synced = playing && havePpq;
     hostSynced.store (synced);
+    // The host knows where it is but is not playing: builds wait for play (and a running one stops)
+    const bool hostStopped = havePpq && ! playing;
+    const bool justStarted = playing && ! wasPlaying;
+    wasPlaying = playing;
 
     const double barBeats = num * 4.0 / den;            // length of a bar in quarter notes
     const double spb = juce::jmin (60.0 / bpm * sr, 2.5 * sr); // samples per quarter note
@@ -463,8 +501,18 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const double gridRef = (synced && haveBar) ? lastBarStart : 0.0;
 
     // Detect a transport jump (relocate / loop) so we don't mistake it for a grid line
-    const bool jumped = ! havePrev || std::abs (ppq0 - expectedPpq) > 4.0 * pps * n + 1.0e-6;
+    const bool jumped = ! havePrev || justStarted || std::abs (ppq0 - expectedPpq) > 4.0 * pps * n + 1.0e-6;
+    // A loop or relocate while building: move the build with the timeline, so it keeps its length
+    // and (for a loop of whole bars) still ends on a bar line.
+    if (havePrev && jumped && ! justStarted && synced)
+    {
+        const double delta = ppq0 - expectedPpq;
+        if (autoActive) buildStartPpq += delta;
+        if (dropPending) dropTarget += delta;
+    }
     havePrev = true;
+    if (hostStopped && (autoActive || dropPending))
+        cancelBuild();
 
     auto gridIdx = [gridRef] (double p, double unit) -> int
     {
@@ -503,8 +551,23 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         lastAutoVal = autoVal;
         if (! autoActive && ! startPending && ! dropPending)
         {
-            if (snapUnit > 0.0) startPending = true;
-            else { autoActive = true; autoFrac = 0.0; dropLatched = false; resetKeyDetect(); }
+            const double lenBeats = bars * barBeats;
+            if (hostStopped)
+                startPending = true; // armed: starts when you press play (on the first line it reaches)
+            else if (snapUnit > 0.0)
+            {
+                // Pressed just after a line (within a quarter of it: the first beat of a bar)?
+                // Then the build counts from that line, so a 2-bar build pressed on bar 1 lands
+                // its impact on bar 3. Otherwise it starts on the next line.
+                const double off = std::fmod (gridRef, snapUnit);
+                const double lineBefore = off + std::floor ((ppq0 - off) / snapUnit + 1.0e-9) * snapUnit;
+                if (ppq0 - lineBefore <= 0.25 * snapUnit + 1.0e-9)
+                    beginBuild (lineBefore, lenBeats);
+                else
+                    startPending = true;
+            }
+            else
+                beginBuild (ppq0, lenBeats);
         }
     }
 
@@ -523,7 +586,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 dropTarget = gridNext (ppq0, snapUnit);
             }
             else
-                startDrop (iType, iType == 0 ? 0 : juce::jmax (1, (int) (spb * 0.25)));
+                startDrop (iType, 0);
         }
     }
 
@@ -536,7 +599,6 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     noiseF.setType (sw.noiseHp ? juce::dsp::StateVariableTPTFilterType::highpass
                                : juce::dsp::StateVariableTPTFilterType::bandpass);
 
-    const double autoInc = pps / (bars * barBeats);
     // length of the final normal-speed phrase: the grabbed phrase, at least one beat
     const double finalBeats = juce::jmax (1.0, beatsFor (rMode, 1));
     const double twoPi = juce::MathConstants<double>::twoPi;
@@ -559,18 +621,23 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     {
         const double p = ppq0 + s * pps;
 
-        // ---- grid lines for Auto Build / Drop ----
+        // ---- grid lines for Lift / Drop ----
         bool snapLine = false;
-        if (snapUnit > 0.0)
+        double lineAt = p;
+        if (hostStopped)
+        {
+            lastSnapIdx = std::numeric_limits<int>::min(); // when play starts on a line, that line counts
+        }
+        else if (snapUnit > 0.0)
         {
             const int idx = gridIdx (p, snapUnit);
-            if (snapUnit != lastSnapUnit)
+            if (snapUnit != lastSnapUnit && lastSnapIdx != std::numeric_limits<int>::min())
                 snapLine = false;
             else if (idx != lastSnapIdx)
             {
                 if (s == 0 && jumped)
                 {
-                    // after a jump only count it if we landed right on a line
+                    // after a jump (or pressing play) only count it if we landed right on a line
                     const double off = std::fmod (gridRef, snapUnit);
                     const double frac = (p - off) / snapUnit - std::floor ((p - off) / snapUnit + 1.0e-9);
                     snapLine = frac < pps * 1.5 / snapUnit;
@@ -578,72 +645,50 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 else
                     snapLine = true;
             }
+            if (snapLine)
+                lineAt = std::fmod (gridRef, snapUnit) + idx * snapUnit; // the exact line, not this sample
             lastSnapIdx = idx;
             lastSnapUnit = snapUnit;
         }
         else
             lastSnapUnit = -1.0;
 
-        if (startPending && snapLine)
+        if (startPending && ! hostStopped && (snapUnit <= 0.0 || snapLine))
+            beginBuild (snapUnit > 0.0 ? lineAt : p, bars * barBeats);
+
+        const double halfSample = 0.5 * pps;
+        if (dropPending && dropTarget - p <= halfSample)
         {
-            startPending = false;
-            autoActive = true;
-            autoFrac = 0.0;
-            dropLatched = false;
-            resetKeyDetect();
+            // DROP pressed: the impact lands exactly on the line (no silence before it)
+            dropPending = false;
+            startDrop (iType, 0);
         }
 
-        if (dropPending)
-        {
-            const double rem = dropTarget - p; // quarter notes until the line
-            if (rem <= 0.25 + 1.0e-9)
-            {
-                dropPending = false;
-                const int gap = juce::jmax (0, (int) std::lround (rem * spb));
-                startDrop (iType, iType == 0 ? 0 : gap);
-                if (iType == 0)
-                    gapRemaining = gap; // still keep the silence so the cut lands on the line
-            }
-        }
-
-        // ---- current build position (0..1) and its shaped version ----
+        // ---- current build position (0..1), read from the host timeline ----
         if (autoActive)
         {
-            autoFrac = juce::jmin (1.0, autoFrac + autoInc);
+            autoFrac = juce::jlimit (0.0, 1.0, (p - buildStartPpq) / buildLen);
             b = (float) autoFrac;
 
-            const double remBeats = (1.0 - autoFrac) * bars * barBeats;
+            const double remBeats = buildStartPpq + buildLen - p; // quarter notes to the landing
 
             // FINAL PHRASE: with a beat repeat running, the last phrase of the build is the grabbed
             // phrase played once at normal speed, ending exactly where the build ends.
-            const bool repeating = rMode != 0 && repeatAmt > 0.f && stage > 0 && sliceLen > 0
-                                   && iType != 0; // with Impact off (a fake-out) the silent cut stays
-            if (repeating && ! finalPhrase && remBeats <= finalBeats + 1.0e-9)
+            const bool repeating = rMode != 0 && repeatAmt > 0.f && stage > 0 && sliceLen > 0;
+            if (repeating && ! finalPhrase && remBeats <= finalBeats + halfSample)
             {
                 finalPhrase = true;
                 stutPos = 0.0;
                 sliceLen = juce::jmin (captureLen, (int) std::lround (finalBeats * spb) + 2);
             }
 
-            if (finalPhrase)
-            {
-                // ...and the impact lands on the 1 of the next bar, straight out of the phrase
-                if (remBeats <= 1.0e-9)
-                {
-                    dropPending = false;
-                    startDrop (iType, 0);
-                }
-            }
-            // AUTO DROP without a repeat: a 1/16 note before the end, cut the sound and fire the
-            // impact exactly where the build finishes (on the grid line when Snap is on).
-            else if (remBeats <= 0.25 + 1.0e-9)
+            // LANDING: the build ends on the line where it finishes (the 1 of the next bar with
+            // Snap = Bar) and the impact hits right there, with no gap: the sound never drops out.
+            if (remBeats <= halfSample)
             {
                 dropPending = false;
-                const int gap = juce::jmax (0, (int) std::lround (remBeats * spb));
-                startDrop (iType, iType == 0 ? 0 : gap);
-                if (iType == 0)
-                    gapRemaining = gap; // keep the cut even with the impact switched off
-                autoDropGap = gapRemaining > 0; // the display holds 100% until the impact
+                startDrop (iType, 0);
+                autoDropGap = false;
             }
         }
         else
@@ -685,7 +730,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             }
             dPos = (dPos + 1) % la;
             ++sampleIdx;
-            if (! wasIdle) { resetLimiter(); wasIdle = true; }
+            if (! wasIdle) { resetLimiter(); guardG = 1.f; guardIn = guardMus = 0.f; wasIdle = true; }
             continue;
         }
         wasIdle = false;
@@ -780,7 +825,8 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             for (int c = 0; c < numCh; ++c)
             {
                 const float st = (stut[c][(size_t) i0] * (1.f - fr) + stut[c][(size_t) i1] * fr) * stutGain;
-                x[c] = in[c] * (1.f - mixAmt) + st * mixAmt * (1.f - pt);
+                // a quarter of the live track stays under the repeat, so it can never go silent
+                x[c] = in[c] * (1.f - 0.75f * mixAmt) + st * mixAmt * (1.f - pt);
                 if (pt > 0.f)
                     punch[c] = punchHp.processSample (c, st * mixAmt * pt);
             }
@@ -871,25 +917,25 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             switch (fType)
             {
                 case 1:
-                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (400.f, filtAmt), maxF));
-                    hpf.setResonance (0.7f + 1.8f * filtAmt);
+                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (50.f, filtAmt), maxF)); // up to 1 kHz: thins the mix, keeps it
+                    hpf.setResonance (0.7f + 1.3f * filtAmt);
                     break;
                 case 2:
-                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (400.f, filtAmt), maxF));
-                    hpf.setResonance (1.2f + 3.5f * filtAmt);
+                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (50.f, filtAmt), maxF));
+                    hpf.setResonance (1.2f + 2.5f * filtAmt);
                     break;
                 case 3:
-                    bpf.setCutoffFrequency (juce::jmin (150.f * std::pow (60.f, filtAmt), maxF));
-                    bpf.setResonance (1.f + 2.f * filtAmt);
+                    bpf.setCutoffFrequency (juce::jmin (150.f * std::pow (12.f, filtAmt), maxF)); // up to 1.8 kHz
+                    bpf.setResonance (0.8f + 1.2f * filtAmt);
                     break;
                 case 4:
-                    lpf.setCutoffFrequency (juce::jmax (150.f, juce::jmin (20000.f * std::pow (0.015f, filtAmt), maxF)));
-                    lpf.setResonance (0.7f + 1.2f * filtAmt);
+                    lpf.setCutoffFrequency (juce::jmax (400.f, juce::jmin (20000.f * std::pow (0.02f, filtAmt), maxF))); // down to 400 Hz
+                    lpf.setResonance (0.7f + 1.0f * filtAmt);
                     break;
                 case 5:
-                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (150.f, filtAmt), maxF));
+                    hpf.setCutoffFrequency (juce::jmin (20.f * std::pow (25.f, filtAmt), maxF)); // up to 500 Hz
                     hpf.setResonance (0.8f + filtAmt);
-                    lpf.setCutoffFrequency (juce::jmax (150.f, juce::jmin (20000.f * std::pow (0.3f, filtAmt), maxF)));
+                    lpf.setCutoffFrequency (juce::jmax (400.f, juce::jmin (20000.f * std::pow (0.35f, filtAmt), maxF)));
                     lpf.setResonance (0.8f + filtAmt);
                     break;
                 default: break;
@@ -921,6 +967,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                              + std::sin ((float) risePhase2) * sw.sine2Gain) * riserGain;
 
         float out[kMaxCh] = { 0.f, 0.f };
+        float music[kMaxCh] = { 0.f, 0.f };
         for (int c = 0; c < numCh; ++c)
         {
             float y = x[c];
@@ -939,7 +986,24 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             }
             const float noise = (riserGain > 0.f && sw.noiseGain > 0.f)
                 ? noiseF.processSample (c, rng.nextFloat() * 2.f - 1.f) * riserGain * sw.noiseGain : 0.f;
-            out[c] = y + punch[c] + noise + tones + snOut;
+            music[c] = y + punch[c];
+            out[c] = noise + tones + snOut;
+        }
+
+        // ---- level guard: the music (filtered track + repeat) never falls more than 6 dB below the
+        // dry track; if the filter or a quiet repeat slice would take it lower, it is turned up
+        // (by up to 12 dB) so the sound never drops out ----
+        {
+            float eIn = 0.f, eMus = 0.f;
+            for (int c = 0; c < numCh; ++c) { eIn += in[c] * in[c]; eMus += music[c] * music[c]; }
+            guardIn  += guardA * (eIn  - guardIn);
+            guardMus += guardA * (eMus - guardMus);
+            float want = 1.f;
+            if (b > 1.0e-6f && guardIn > 1.0e-10f)
+                want = guardMus > 1.0e-12f ? juce::jlimit (1.f, 4.f, 0.5f * std::sqrt (guardIn / guardMus)) : 4.f;
+            guardG += (want > guardG ? guardAtk : guardRel) * (want - guardG);
+            for (int c = 0; c < numCh; ++c)
+                out[c] += music[c] * guardG;
         }
 
         // ---- space: ping-pong echo, reverb, stereo narrowing ----
@@ -1004,7 +1068,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             const float t = (float) impactT;
             const float a = impactAmt * kImpactLevel;
 
-            // duck the music under the hit so it cuts through; back in about a quarter second
+            // dip the music slightly (about 3 dB) under the hit so it cuts through; back in a quarter second
             const float duck = 1.f - im.duck * impactAmt * std::exp (-t * 9.f);
             for (int c = 0; c < numCh; ++c) out[c] *= duck;
 

@@ -49,6 +49,7 @@ public:
     std::atomic<float> inHigh { 0.f };       // high band level
     std::atomic<int>   onsetCount { 0 };     // increments on every detected hit in the input
     std::atomic<int>   dropCount { 0 };      // increments each time the impact fires
+    std::atomic<juce::int64> dropSample { -1 }; // sample (counted since prepareToPlay) where the last impact started
     std::atomic<int>   autoState { 0 };      // 0 idle, 1 armed, 2 building, 3 at peak, 4 drop armed
     std::atomic<bool>  hostSynced { false }; // true while the host transport is running and giving beat positions
     std::atomic<bool>  autoDriving { false }; // true while Auto Build (or its drop cut) sets the build level
@@ -93,6 +94,12 @@ private:
 
     // Auto-build / drop state
     double autoFrac = 0.0;
+    // The build is locked to the host timeline: it runs from buildStartPpq for buildLen quarter notes,
+    // so the impact always lands on the line where it ends.
+    double buildStartPpq = 0.0, buildLen = 16.0;
+    bool wasPlaying = false;
+    // Level guard: keeps the music within 6 dB of the dry track while building (never drops out)
+    float guardIn = 0.f, guardMus = 0.f, guardG = 1.f, guardA = 0.001f, guardAtk = 0.01f, guardRel = 0.001f;
     bool autoActive = false, dropLatched = false, paramsInit = false;
     bool startPending = false, dropPending = false;
     double dropTarget = 0.0;
@@ -133,6 +140,8 @@ private:
     float echoLp[kMaxCh] = { 0.f, 0.f };
 
     void startDrop (int iType, int gapSamples);
+    void beginBuild (double startPpq, double lenBeats);
+    void cancelBuild();
     void fireImpact();
 
     // ---- output stage (built for the master bus) ----
