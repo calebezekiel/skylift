@@ -52,6 +52,54 @@ jobs:
           name: Skylift-Mac-Installer
           path: Skylift-Mac-Installer.pkg
 
+  # Backup Mac build on the Apple Silicon pool, in case the Intel pool has no free machine.
+  # It still builds for Intel Macs (x86_64) and tests that build under Rosetta.
+  mac-backup:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+
+      - name: Build
+        run: cmake --build build --config Release -j 4
+
+      - name: Make installer
+        run: |
+          VST3=$(find build -name "Skylift.vst3" -type d | head -1)
+          AU=$(find build -name "Skylift.component" -type d | head -1)
+          test -d "$VST3" && test -d "$AU"
+          mkdir -p root/vst3 root/au
+          cp -R "$VST3" root/vst3/
+          cp -R "$AU" root/au/
+          lipo -info "$VST3/Contents/MacOS/Skylift"
+          pkgbuild --root root/vst3 --identifier com.skylift.skylift.vst3 \
+            --install-location "/Library/Audio/Plug-Ins/VST3" vst3.pkg
+          pkgbuild --root root/au --identifier com.skylift.skylift.au \
+            --install-location "/Library/Audio/Plug-Ins/Components" au.pkg
+          productbuild --package vst3.pkg --package au.pkg Skylift-Mac-Installer.pkg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Skylift-Mac-Installer-backup
+          path: Skylift-Mac-Installer.pkg
+
+      - name: pluginval (Intel build, under Rosetta, strictness 10)
+        run: |
+          softwareupdate --install-rosetta --agree-to-license || true
+          sudo installer -pkg Skylift-Mac-Installer.pkg -target /
+          sudo killall -9 AudioComponentRegistrar 2>/dev/null || true
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          arch -x86_64 pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
+            --timeout-ms 1800000 /Library/Audio/Plug-Ins/VST3/Skylift.vst3
+          arch -x86_64 pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
+            --timeout-ms 1800000 /Library/Audio/Plug-Ins/Components/Skylift.component
+
   windows:
     runs-on: windows-latest
     steps:
