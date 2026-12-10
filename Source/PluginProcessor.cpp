@@ -384,7 +384,7 @@ void SkyliftProcessor::fireImpact()
     // runs until the slowest part has faded (to -60 dB), plus the reverb tail
     impactEnd = juce::jmin (6.0, std::log (1000.0) / juce::jmin (im.envRate, im.crash > 0.f ? im.crashRate : 100.f)
                 + (im.verb > 0.f ? 2.5 : 0.0));
-    crashLp[0] = crashLp[1] = 0.f;
+    crashLp[0] = crashLp[1] = crashLp2[0] = crashLp2[1] = 0.f;
     impactVerb.reset();
     dropCount.fetch_add (1);
 }
@@ -1021,24 +1021,28 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             // crash: high-passed noise, different in each ear for width
             const float crEnv = im.crash * std::exp (-t * im.crashRate) * juce::jmin (1.f, t * 500.f);
 
-            float hit[kMaxCh] = { 0.f, 0.f };
+            // the bright part (click + crash); two high-pass stages keep its noise out of the bass
+            float top[kMaxCh] = { 0.f, 0.f };
             for (int c = 0; c < numCh; ++c)
             {
                 const float n = rng.nextFloat() * 2.f - 1.f;
                 crashLp[c] += crashA * (n - crashLp[c]);
-                const float crash = (n - crashLp[c]) * crEnv;
-                hit[c] = (boom + (rng.nextFloat() * 2.f - 1.f) * clickEnv + crash) * a;
+                const float h1 = n - crashLp[c];
+                crashLp2[c] += crashA * (h1 - crashLp2[c]);
+                const float crash = (h1 - crashLp2[c]) * crEnv;
+                top[c] = ((rng.nextFloat() * 2.f - 1.f) * clickEnv + crash) * a;
             }
 
-            // reverb tail on the hit
+            // reverb tail on the bright part only: the boom stays dry and in tune (a clean low end)
+            float vl = 0.f, vr = 0.f;
             if (im.verb > 0.f)
             {
-                float vl = hit[0] * im.verb, vr = (numCh > 1 ? hit[1] : hit[0]) * im.verb;
+                vl = top[0] * im.verb;
+                vr = (numCh > 1 ? top[1] : top[0]) * im.verb;
                 impactVerb.processStereo (&vl, &vr, 1);
-                hit[0] += vl;
-                if (numCh > 1) hit[1] += vr;
             }
-            for (int c = 0; c < numCh; ++c) out[c] += hit[c];
+            out[0] += boom * a + top[0] + vl;
+            if (numCh > 1) out[1] += boom * a + top[1] + vr;
 
             impactT += 1.0 / sr;
             if (impactT > impactEnd)

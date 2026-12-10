@@ -104,8 +104,8 @@ private:
     double impactT = 0.0, impactPhase = 0.0, risePhase = 0.0, risePhase2 = 0.0;
     double impactEnd = 0.0;
     // Song root detection: the dry input is low-passed, decimated, and run through one Goertzel
-    // filter per note from E1 to B4 while a build plays; the impact boom is tuned to the winner.
-    static constexpr int kKeyLo = 28, kKeyBins = 44; // MIDI 28 (E1) .. 71 (B4)
+    // filter per note from B0 to B4 while a build plays; the impact boom is tuned to the winner.
+    static constexpr int kKeyLo = 23, kKeyBins = 49; // MIDI 23 (B0, 31 Hz) .. 71 (B4)
     float keyLp1 = 0.f, keyLp2 = 0.f, keyLpA = 0.1f;
     float keyCoef[kKeyBins] {}, keyS1[kKeyBins] {}, keyS2[kKeyBins] {};
     double keyEnergy[12] {};
@@ -113,7 +113,7 @@ private:
     float impF0 = 0.f, impF1 = 0.f; // boom sweep of the impact now playing (tuned)
     void resetKeyDetect();
     int detectRoot() const;
-    float crashLp[2] = { 0.f, 0.f }, crashA = 0.3f;
+    float crashLp[2] = { 0.f, 0.f }, crashLp2[2] = { 0.f, 0.f }, crashA = 0.3f;
     juce::Reverb impactVerb;
 
     // Input analysis

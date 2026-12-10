@@ -300,6 +300,7 @@ namespace
                 proc.setPlayHead (&head);
                 proc.setPlayConfigDetails (2, 2, kRate, kBlock);
                 proc.prepareToPlay (kRate, kBlock);
+                proc.apvts.getParameter ("space")->setValueNotifyingHost (0.f); // no build reverb tail over the measurement
                 auto* it = proc.apvts.getParameter ("iType");
                 it->setValueNotifyingHost (it->convertTo0to1 ((float) imp));
 
