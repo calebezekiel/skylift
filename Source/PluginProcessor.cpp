@@ -308,7 +308,7 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sampleIdx = 0;
     rng.setSeed (0x5ce1f7); // same output every time (renders match, and the check can compare runs)
     wasPlaying = false;
-    guardIn = guardMus = 0.f; guardG = 1.f;
+    guardIn = guardMus = guardX = 0.f; guardG = 1.f; guardK = 0.f;
     guardA   = (float) (1.0 - std::exp (-1.0 / (0.05 * sr)));  // 50 ms level follower
     guardAtk = (float) (1.0 - std::exp (-1.0 / (0.02 * sr)));  // boost comes in over 20 ms
     guardRel = (float) (1.0 - std::exp (-1.0 / (0.15 * sr)));  // and backs off over 150 ms
@@ -730,7 +730,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             }
             dPos = (dPos + 1) % la;
             ++sampleIdx;
-            if (! wasIdle) { resetLimiter(); guardG = 1.f; guardIn = guardMus = 0.f; wasIdle = true; }
+            if (! wasIdle) { resetLimiter(); guardG = 1.f; guardK = 0.f; guardIn = guardMus = guardX = 0.f; wasIdle = true; }
             continue;
         }
         wasIdle = false;
@@ -991,19 +991,33 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         }
 
         // ---- level guard: the music (filtered track + repeat) never falls more than 6 dB below the
-        // dry track; if the filter or a quiet repeat slice would take it lower, it is turned up
-        // (by up to 12 dB) so the sound never drops out ----
+        // dry track. If the filter or a quiet repeat slice would take it lower, it is first turned
+        // up (by up to 6 dB), and whatever is still missing is made up by blending the unfiltered
+        // track back in, so the sound never drops out and nothing is boosted into the limiter ----
         {
-            float eIn = 0.f, eMus = 0.f;
-            for (int c = 0; c < numCh; ++c) { eIn += in[c] * in[c]; eMus += music[c] * music[c]; }
+            float eIn = 0.f, eMus = 0.f, eX = 0.f;
+            for (int c = 0; c < numCh; ++c)
+            {
+                eIn  += in[c] * in[c];
+                eMus += music[c] * music[c];
+                eX   += x[c] * x[c];
+            }
             guardIn  += guardA * (eIn  - guardIn);
             guardMus += guardA * (eMus - guardMus);
-            float want = 1.f;
-            if (b > 1.0e-6f && guardIn > 1.0e-10f)
-                want = guardMus > 1.0e-12f ? juce::jlimit (1.f, 4.f, 0.5f * std::sqrt (guardIn / guardMus)) : 4.f;
-            guardG += (want > guardG ? guardAtk : guardRel) * (want - guardG);
+            guardX   += guardA * (eX   - guardX);
+            float wantG = 1.f, wantK = 0.f;
+            const float target = 0.25f * guardIn; // (-6 dB)^2 of the dry level
+            if (b > 1.0e-6f && guardIn > 1.0e-10f && guardMus < target)
+            {
+                wantG = guardMus > 1.0e-12f ? juce::jlimit (1.f, 2.f, std::sqrt (target / guardMus)) : 2.f;
+                const float rest = target - wantG * wantG * guardMus;
+                if (rest > 0.f && guardX > 1.0e-12f)
+                    wantK = juce::jmin (1.f, std::sqrt (rest / guardX));
+            }
+            guardG += (wantG > guardG ? guardAtk : guardRel) * (wantG - guardG);
+            guardK += (wantK > guardK ? guardAtk : guardRel) * (wantK - guardK);
             for (int c = 0; c < numCh; ++c)
-                out[c] += music[c] * guardG;
+                out[c] += music[c] * guardG + x[c] * guardK;
         }
 
         // ---- space: ping-pong echo, reverb, stereo narrowing ----
