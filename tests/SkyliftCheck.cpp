@@ -1302,16 +1302,30 @@ namespace
         const int F = 64;
         std::vector<double> e (out.size() / F, 0.0);
         for (size_t k = 0; k < e.size(); ++k)
-            for (int i = 0; i < F; ++i) { const double v = out[k * F + (size_t) i]; e[k] += v * v; }
+            for (int i = 0; i < F; ++i)
+            {
+                // second difference: a steep high-pass, so only the attacks count (a kick's low
+                // sine rises and falls every cycle and would look like many hits)
+                const size_t j = k * F + (size_t) i;
+                const double v = j >= 2 ? (double) out[j] - 2.0 * out[j - 1] + out[j - 2] : 0.0;
+                e[k] += v * v;
+            }
         double eMax = 0.0;
         {
             juce::AudioBuffer<float> ref (2, F);
+            double p1 = 0.0, p2 = 0.0;
             gLoopKind = 0;
             for (juce::int64 pos = 0; pos + F <= (juce::int64) (8.0 * kSpb); pos += F)
             {
                 makeLoop (ref, (int) pos);
                 double en = 0.0;
-                for (int i = 0; i < F; ++i) { const double v = ref.getSample (0, i) + ref.getSample (1, i); en += v * v; }
+                for (int i = 0; i < F; ++i)
+                {
+                    const double v = ref.getSample (0, i) + ref.getSample (1, i);
+                    const double hp = v - 2.0 * p1 + p2;
+                    p2 = p1; p1 = v;
+                    en += hp * hp;
+                }
                 eMax = std::max (eMax, en);
             }
             gLoopKind = 0;
