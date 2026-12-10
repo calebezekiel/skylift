@@ -56,7 +56,7 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
     fillCombo (v, "iType",    iBox);
     fillCombo (v, "snType",   snBox);
     fillCombo (v, "spType",   spBox);
-    for (auto* box : { &presetBox, &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
+    for (auto* box : { static_cast<juce::ComboBox*> (&presetBox), &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
         addAndMakeVisible (*box);
 
     startBtn.getProperties().set ("solid", true);
@@ -146,7 +146,7 @@ void SkyliftEditor::setThemeIndex (int idx)
     // setColour makes each control refresh its cached text colours
     for (auto* s : { &filter, &repeat, &riser, &impact, &snare, &space })
         s->setColour (juce::Slider::textBoxTextColourId, C (TC::text));
-    for (auto* b : { &presetBox, &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
+    for (auto* b : { static_cast<juce::ComboBox*> (&presetBox), &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
     {
         b->setColour (juce::ComboBox::textColourId, C (TC::text));
         b->setColour (juce::ComboBox::backgroundColourId, C (TC::dd));

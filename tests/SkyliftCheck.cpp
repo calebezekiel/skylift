@@ -13,13 +13,17 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/Presets.h"
 #include <cstdio>
+#include <cstring>
+#include <limits>
 
 namespace
 {
-    constexpr double kRate = 48000.0;
-    constexpr double kBpm = 128.0;
+    // sample rate and tempo of the current test (the matrix changes them; most checks use 48 kHz, 128 BPM)
+    double kRate = 48000.0;
+    double kBpm = 128.0;
     constexpr int kBlock = 512;
-    const double kSpb = 60.0 / kBpm * kRate; // samples per beat
+    double kSpb = 60.0 / 128.0 * 48000.0; // samples per beat
+    void setRate (double sr, double bpm) { kRate = sr; kBpm = bpm; kSpb = 60.0 / bpm * sr; }
     float gInputGain = 0.5f;               // test-loop level: 0.5 = a mix at about -7 dBFS
     double gLoopShift = 0.0;               // semitones: transposes the test loop's bass and chord (0 = A minor)
     int gLoopKind = 0;                     // 0 = club loop (kick on every beat); 1 = breakdown: no drums, pads ducked
@@ -27,19 +31,101 @@ namespace
 
     struct TestHead : juce::AudioPlayHead
     {
-        double ppq = 0.0;
+        double ppq = 0.0, bpm = -1.0; // bpm < 0: the test's tempo
+        int num = 4, den = 4;
         bool playing = true;
         juce::Optional<PositionInfo> getPosition() const override
         {
             PositionInfo i;
-            i.setBpm (kBpm);
-            i.setTimeSignature (TimeSignature { 4, 4 });
+            i.setBpm (bpm > 0.0 ? bpm : kBpm);
+            i.setTimeSignature (TimeSignature { num, den });
             i.setIsPlaying (playing);
             i.setPpqPosition (ppq);
-            i.setPpqPositionOfLastBarStart (std::floor (ppq / 4.0) * 4.0);
+            const double barBeats = num * 4.0 / den;
+            i.setPpqPositionOfLastBarStart (std::floor (ppq / barBeats + 1.0e-9) * barBeats);
             return i;
         }
     };
+
+    // ---- "real-sounding" test song (gLoopKind 2), used for the renders and part of the matrix ----
+    // Four-on-the-floor kick, clap on 2 and 4, 16th hats with an open hat on the off-beats, a sub bass
+    // and a supersaw chord progression (Am - F - C - G, one chord per bar) pumped by a sidechain,
+    // and a 16th pluck arp. Every sample is computed from its absolute position, so it is the same
+    // whatever the block size.
+    inline float hashNoise (juce::int64 i, int salt)
+    {
+        juce::uint64 x = (juce::uint64) i * 0x9E3779B97F4A7C15ull + (juce::uint64) salt * 0xBF58476D1CE4E5B9ull;
+        x ^= x >> 30; x *= 0xBF58476D1CE4E5B9ull; x ^= x >> 27; x *= 0x94D049BB133111EBull; x ^= x >> 31;
+        return (float) ((double) (x >> 11) / 9007199254740992.0 * 2.0 - 1.0);
+    }
+
+    inline double polyBlepSaw (double t, double f, double phase0)
+    {
+        const double dt = f / kRate;
+        double ph = f * t + phase0;
+        ph -= std::floor (ph);
+        double v = 2.0 * ph - 1.0;
+        if (ph < dt)            { const double x = ph / dt;             v -= x + x - x * x - 1.0; }
+        else if (ph > 1.0 - dt) { const double x = (ph - 1.0) / dt;     v -= x * x + x + x + 1.0; }
+        return v;
+    }
+
+    float songSample (juce::int64 idx, int ch)
+    {
+        const double twoPi = juce::MathConstants<double>::twoPi;
+        const double t = (double) idx / kRate;
+        const double beatPos = (double) idx / kSpb;
+        const int beat = (int) std::floor (beatPos);
+        const double inBeat = (beatPos - beat) * kSpb / kRate;                 // seconds since the beat
+        const double six = beatPos * 4.0;
+        const int sixIdx = (int) std::floor (six);
+        const double inSix = (six - sixIdx) * kSpb / 4.0 / kRate;              // seconds since the 16th
+        const int bar = (beat / 4) % 4;
+        static const int roots[4]  = { 57, 53, 48, 55 };                       // A, F, C, G
+        static const int thirds[4] = { 3, 4, 4, 4 };                           // Am, F, C, G
+        auto mtof = [] (double m) { return 440.0 * std::pow (2.0, (m - 69.0) / 12.0); };
+
+        double v = 0.0;
+        // kick
+        const double kf = 48.0 + 110.0 * std::exp (-inBeat * 35.0);
+        v += std::sin (twoPi * kf * inBeat) * std::exp (-inBeat * 7.0) * 0.55;
+        v += hashNoise (idx, 1) * std::exp (-inBeat * 400.0) * 0.15;           // click
+        // clap on 2 and 4
+        if (beat % 2 == 1)
+        {
+            double e = 0.0;
+            for (double tk : { 0.0, 0.008, 0.016 })
+                if (inBeat >= tk) e = std::max (e, std::exp (-(inBeat - tk) * 140.0));
+            e = std::max (e, inBeat >= 0.016 ? 0.5 * std::exp (-(inBeat - 0.016) * 22.0) : 0.0);
+            v += hashNoise (idx, 2 + ch) * e * 0.22;
+        }
+        // hats: closed 16ths, open hat on the off-beat 8ths
+        v += hashNoise (idx, 4 + ch) * std::exp (-inSix * 90.0) * (sixIdx % 2 == 1 ? 0.06 : 0.035);
+        if (sixIdx % 4 == 2)
+            v += hashNoise (idx, 6 + ch) * std::exp (-inSix * 14.0) * 0.045;
+        // sidechain pump for the tonal parts
+        const double pump = 0.2 + 0.8 * (1.0 - std::exp (-inBeat * 9.0));
+        // sub bass on the root
+        v += std::sin (twoPi * mtof (roots[bar] - 24) * t) * 0.16 * pump;
+        // supersaw chord: root, third, fifth, three detuned voices each, spread left/right
+        double saw = 0.0;
+        for (int n = 0; n < 3; ++n)
+        {
+            const double m = roots[bar] + (n == 0 ? 0 : n == 1 ? thirds[bar] : 7);
+            const double f = mtof (m);
+            for (int d = -1; d <= 1; ++d)
+            {
+                const double det = 1.0 + d * (ch == 0 ? 0.0035 : 0.0042);
+                saw += polyBlepSaw (t, f * det, 0.13 * (n * 3 + d + 1));
+            }
+        }
+        v += saw * 0.022 * pump;
+        // pluck arp on 16ths through the chord, an octave up
+        const int step = sixIdx % 4;
+        const double am = roots[bar] + 12 + (step == 0 ? 0 : step == 1 ? thirds[bar] : step == 2 ? 7 : 12);
+        v += polyBlepSaw (t, mtof (am), 0.5) * std::exp (-inSix * 22.0) * 0.05;
+        return (float) v;
+    }
 
     // A simple club loop: kick on every beat, clap on 2 and 4, off-beat hats, sustained chord + bass
     void makeLoop (juce::AudioBuffer<float>& buf, int startSample)
@@ -62,6 +148,12 @@ namespace
                 if (beat % 2 == 1)
                     v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-inBeat * 25.0) * 0.25f;
                 v += (r.nextFloat() * 2.f - 1.f) * (float) std::exp (-tHalf * 60.0) * 0.08f;
+            }
+            if (gLoopKind == 2)
+            {
+                buf.setSample (0, s, songSample (startSample + s, 0) * gInputGain);
+                buf.setSample (1, s, songSample (startSample + s, 1) * gInputGain);
+                continue;
             }
             // breakdown: louder pads, pumped by a sidechain that pulls them nearly silent on every beat
             const float padGain = gLoopKind == 0 ? 1.f : 2.5f * (float) (0.03 + 0.97 * (1.0 - std::exp (-inBeat * 10.0)));
@@ -623,6 +715,457 @@ namespace
     }
 }
 
+namespace
+{
+    // ======================= extended verification =======================
+    // One general scenario runner simulates a DAW: any sample rate, fixed or random block sizes,
+    // tempo (and a tempo change mid-build), time signature, and host events during the build
+    // (pressing LIFT again, a preset change, host bypass, the transport stopping, the timeline
+    // jumping back or forward). It records every input and output sample with its host beat
+    // position, then checks:
+    //   - the build lands exactly on the sample of the 1 after the build (or, after LIFT pressed
+    //     again / stop / jump past the end, never lands); the impact (when the preset has one) is there
+    //   - every snare hit is on the host grid (the first sample at or after a 1/32 or triplet line),
+    //     inside the build, and the roll starts on the build's first sample
+    //   - no 1/16 note of the build (and the bar after) is more than 12 dB below the dry track
+    //   - never above -0.3 dBFS, at most 6 dB of limiting, no NaN / inf
+    //   - output identical to the input (delayed by the reported latency) while idle before the
+    //     build and again once everything has rung out; and while host-bypassed
+    juce::uint64 gDigest = 1469598103934665603ull;   // hash of every output sample of every run
+    void digestBuf (const juce::AudioBuffer<float>& b, int n)
+    {
+        for (int c = 0; c < b.getNumChannels(); ++c)
+        {
+            const float* d = b.getReadPointer (c);
+            for (int s = 0; s < n; ++s)
+            {
+                juce::uint32 u;
+                std::memcpy (&u, d + s, 4);
+                gDigest = (gDigest ^ u) * 1099511628211ull;
+            }
+        }
+    }
+
+    struct Sc
+    {
+        juce::String name;
+        double sr = 48000.0, bpm = 128.0, bpm2 = 0.0, tempoFrac = 0.5;
+        int num = 4, den = 4, preset = 0, barsIdx = 2, block = 512, loopKind = 0;
+        float gain = 0.5f;
+        double pressPpq = 2.0;
+        bool splitAtPress = false;      // a block starts exactly on the press beat (automation on the line)
+        double press2Frac = -1.0;       // press LIFT again at this fraction of the build
+        double presetFrac = -1.0; int presetTo = 0;
+        double bypassFrac = -1.0;       // host bypass for one beat from this fraction
+        double stopFrac = -1.0;         // transport stops here
+        double jumpFrac = -1.0, jumpBy = 0.0;
+        bool render = false;            // stop 2 bars after the landing and keep the audio
+        juce::uint32 seed = 1;
+    };
+
+    struct ScOut
+    {
+        bool ok = true;
+        juce::String why;
+        double maxLimitDb = 0.0, quietest = 1.0e9;
+        int snareHits = 0;
+        juce::AudioBuffer<float> audio;  // for renders
+        void fail (const juce::String& s) { if (ok) why = s; else if (why.length() < 300) why << "; " << s; ok = false; }
+    };
+
+    ScOut runScenario (const Sc& sc)
+    {
+        ScOut res;
+        setRate (sc.sr, sc.bpm);
+        gLoopKind = sc.loopKind;
+        gInputGain = sc.gain;
+
+        SkyliftProcessor proc;
+        TestHead head;
+        head.bpm = sc.bpm; head.num = sc.num; head.den = sc.den;
+        proc.setPlayHead (&head);
+        proc.setPlayConfigDetails (2, 2, sc.sr, 2048);
+        setChoice (proc, "preset", (float) (sc.preset + 1));
+        proc.handleUpdateNowIfNeeded();
+        proc.prepareToPlay (sc.sr, 2048);
+        setChoice (proc, "autoBars", (float) sc.barsIdx);
+        const int lat = proc.getLatencySamples();
+        const double barBeats = sc.num * 4.0 / sc.den;
+        const double len = kBarsFor[sc.barsIdx] * barBeats;
+        juce::Random rnd ((juce::int64) sc.seed);
+
+        juce::AudioBuffer<float> buf (2, 2048);
+        juce::MidiBuffer midi;
+        buf.setSize (2, 0, false, false, true);
+        proc.processBlock (buf, midi); // the plugin is already running before LIFT is pressed
+
+        std::vector<float> inL, inR, outL, outR;
+        std::vector<double> ppqS;   // host beat of each sample (NaN while stopped)
+        double ppq = 0.0, bpm = sc.bpm;
+        juce::int64 pos = 0, pressSample = -1, expectSample = -1, doneAt = -1, eventSample = -1;
+        bool pressed = false, playing = true, tempoDone = false, press2Done = false, presetDone = false,
+             jumpDone = false, stopDone = false, expectLand = true, retro = false;
+        double start = -1.0, land = -1.0, eventPpq = -1.0;
+        int hitsSeen = 0;
+        std::vector<juce::int64> hits;
+        std::vector<std::pair<juce::int64, juce::int64>> bypassRanges;
+        int landPreset = sc.preset;
+        const juce::int64 cap = (juce::int64) (sc.sr * 400.0);
+
+        while (pos < cap)
+        {
+            // ---- host events at this block start ----
+            if (! pressed && playing && ppq >= sc.pressPpq - 1.0e-9)
+            {
+                auto* a = proc.apvts.getParameter ("autoStart");
+                a->setValueNotifyingHost (a->getValue() > 0.5f ? 0.f : 1.f);
+                pressed = true;
+                pressSample = pos;
+                const double lineBefore = std::floor (ppq / barBeats + 1.0e-9) * barBeats;
+                retro = ppq - lineBefore > 1.0e-9 && ppq - lineBefore <= 0.25 * barBeats + 1.0e-9;
+                start = ppq - lineBefore <= 0.25 * barBeats + 1.0e-9 ? lineBefore : lineBefore + barBeats;
+                land = start + len;
+            }
+            if (pressed)
+            {
+                auto at = [&] (double frac) { return frac >= 0.0 && ppq >= start + frac * len - 1.0e-9; };
+                if (sc.bpm2 > 0.0 && ! tempoDone && at (sc.tempoFrac)) { bpm = sc.bpm2; tempoDone = true; }
+                if (! press2Done && at (sc.press2Frac))
+                {
+                    auto* a = proc.apvts.getParameter ("autoStart");
+                    a->setValueNotifyingHost (a->getValue() > 0.5f ? 0.f : 1.f);
+                    press2Done = true; expectLand = false; eventPpq = ppq; eventSample = pos;
+                }
+                if (! presetDone && at (sc.presetFrac))
+                {
+                    setChoice (proc, "preset", (float) (sc.presetTo + 1));
+                    proc.handleUpdateNowIfNeeded();
+                    presetDone = true; landPreset = sc.presetTo;
+                }
+                if (! stopDone && playing && at (sc.stopFrac))
+                {
+                    playing = false; stopDone = true; expectLand = false; eventPpq = ppq; eventSample = pos;
+                }
+                if (! jumpDone && at (sc.jumpFrac))
+                {
+                    ppq += sc.jumpBy;
+                    jumpDone = true;
+                    if (sc.jumpBy < 0.0) land += sc.jumpBy;              // a loop: the build moves with it
+                    else if (ppq > land) { expectLand = false; eventPpq = ppq; eventSample = pos; } // past the end
+                }
+            }
+            const bool bypass = pressed && sc.bypassFrac >= 0.0 && ppq >= start + sc.bypassFrac * len - 1.0e-9
+                                && ppq < start + sc.bypassFrac * len + 1.0 - 1.0e-9;
+
+            // ---- block size ----
+            int n = sc.block > 0 ? sc.block : 1 + rnd.nextInt (2048);
+            if (sc.splitAtPress && ! pressed)
+            {
+                const juce::int64 pressAt = (juce::int64) std::llround (sc.pressPpq * 60.0 / bpm * sc.sr);
+                if (pos < pressAt) n = (int) std::min<juce::int64> (n, pressAt - pos);
+            }
+            const double pps = playing ? bpm / 60.0 / sc.sr : 0.0;
+
+            // where the build must land (same rule the host-locked plugin follows)
+            if (expectLand && expectSample < 0 && pressed && playing && ! bypass
+                && ppq + (n - 1) * pps >= land - 0.5 * pps)
+            {
+                const double sx = std::ceil ((land - 0.5 * pps - ppq) / pps - 1.0e-9);
+                expectSample = pos + (juce::int64) std::max (0.0, sx);
+            }
+            if (bypass && expectLand && pressed && ppq + n * pps >= land) expectLand = false; // landing skipped
+
+            // ---- render the block ----
+            buf.setSize (2, n, false, false, true);
+            makeLoop (buf, (int) pos);
+            for (int s = 0; s < n; ++s)
+            {
+                inL.push_back (buf.getSample (0, s));
+                inR.push_back (buf.getSample (1, s));
+                ppqS.push_back (playing ? ppq + s * pps : std::numeric_limits<double>::quiet_NaN());
+            }
+            head.ppq = ppq; head.bpm = bpm; head.playing = playing;
+            if (bypass) { proc.processBlockBypassed (buf, midi); bypassRanges.push_back ({ pos, pos + n }); }
+            else          proc.processBlock (buf, midi);
+            digestBuf (buf, n);
+            res.maxLimitDb = std::max (res.maxLimitDb, (double) -juce::Decibels::gainToDecibels (proc.limiterMinGain.load()));
+            for (int s = 0; s < n; ++s)
+            {
+                outL.push_back (buf.getSample (0, s));
+                outR.push_back (buf.getSample (1, s));
+            }
+            const int h = proc.snareHits.load();
+            for (; hitsSeen < h; ++hitsSeen) hits.push_back (proc.snareHitLog[hitsSeen % 256]);
+
+            pos += n;
+            ppq += n * pps;
+
+            // finish: after the landing / the event, plus time for every tail to ring out
+            if (doneAt < 0 && pressed && (! expectLand ? eventSample >= 0 || stopDone : ppq >= land))
+                doneAt = pos;
+            if (doneAt >= 0 && pos >= doneAt + (juce::int64) (sc.sr * (sc.render ? 0.0 : 7.5))
+                && (! sc.render || ppq >= land + 2.0 * barBeats))
+                break;
+        }
+        proc.setPlayHead (nullptr);
+        const juce::int64 total = (juce::int64) outL.size();
+
+        // ---- landing and impact ----
+        const juce::int64 landed = proc.landSample.load(), dropped = proc.dropSample.load();
+        const auto& lp = kPresets[landPreset];
+        if (expectLand)
+        {
+            if (expectSample < 0) res.fail ("the build never reached its landing");
+            else if (std::llabs (landed - expectSample) > 1)
+                res.fail ("landed at sample " + juce::String (landed) + ", expected " + juce::String (expectSample)
+                          + " (beat " + juce::String (land, 3) + ")");
+            if (lp.impact != 0 && lp.iAmt > 0.f && std::llabs (dropped - expectSample) > 1)
+                res.fail ("impact at sample " + juce::String (dropped) + ", expected " + juce::String (expectSample));
+        }
+        else if (landed >= 0)
+            res.fail ("landed although the build was switched off / stopped / jumped past (sample " + juce::String (landed) + ")");
+
+        // ---- level, NaN, limiter ----
+        float peak = 0.f;
+        bool bad = false;
+        for (juce::int64 i = 0; i < total; ++i)
+        {
+            const float a = outL[(size_t) i], b = outR[(size_t) i];
+            if (! std::isfinite (a) || ! std::isfinite (b)) bad = true;
+            peak = std::max (peak, std::max (std::abs (a), std::abs (b)));
+        }
+        if (bad) res.fail ("NaN/inf in the output");
+        if (peak > SkyliftProcessor::kCeiling + 1.0e-5f)
+            res.fail ("peaked at " + juce::String (juce::Decibels::gainToDecibels (peak), 2) + " dBFS");
+        if (res.maxLimitDb > 6.0)
+            res.fail ("limiter took off " + juce::String (res.maxLimitDb, 1) + " dB");
+
+        // ---- identical to the input while idle (before the press, and at the very end) ----
+        auto diffMax = [&] (juce::int64 a, juce::int64 b)
+        {
+            float m = 0.f;
+            for (juce::int64 i = std::max<juce::int64> (a, lat); i < b && i < total; ++i)
+                m = std::max (m, std::max (std::abs (outL[(size_t) i] - inL[(size_t) (i - lat)]),
+                                           std::abs (outR[(size_t) i] - inR[(size_t) (i - lat)])));
+            return m;
+        };
+        if (pressSample > 0 && diffMax (0, pressSample) != 0.f)
+            res.fail ("not identical to the input while idle before LIFT");
+        if (! sc.render && diffMax (total - (juce::int64) (0.5 * sc.sr), total) != 0.f)
+            res.fail ("not identical to the input after everything rang out");
+        // while host-bypassed: the dry track, delayed by the same latency (seamless switching)
+        for (const auto& r : bypassRanges)
+            if (diffMax (r.first, r.second) != 0.f) { res.fail ("host bypass is not the dry track in time"); break; }
+
+        // ---- snare: every hit on the grid, inside the build, the roll starting on its first sample ----
+        const auto& pr0 = kPresets[sc.preset];
+        res.snareHits = (int) hits.size();
+        bool firstChecked = false;
+        for (juce::int64 hs : hits)
+        {
+            if (hs < 0 || hs >= total) { res.fail ("snare hit outside the run"); break; }
+            const double hp = ppqS[(size_t) hs];
+            if (std::isnan (hp)) { res.fail ("snare hit while the transport was stopped"); break; }
+            const double ppsH = (hs + 1 < total && ! std::isnan (ppqS[(size_t) hs + 1])) ? ppqS[(size_t) hs + 1] - hp
+                                                                                          : bpm / 60.0 / sc.sr;
+            auto onGrid = [&] (double u)
+            {
+                const double d = hp - std::floor (hp / u + 1.0e-6) * u;
+                return d >= -1.0e-7 && d <= std::abs (ppsH) * 1.0001 + 1.0e-9;
+            };
+            if (! onGrid (0.125) && ! onGrid (1.0 / 6.0))
+            { res.fail ("snare hit off the grid at beat " + juce::String (hp, 5)); break; }
+            const double endPpq = expectLand ? land : (eventPpq >= 0.0 ? eventPpq : land);
+            if (hp < start - 1.0e-6 || (hp > endPpq + 1.0e-6 && ! jumpDone))
+            { res.fail ("snare hit outside the build at beat " + juce::String (hp, 4)); break; }
+            if (! firstChecked)
+            {
+                firstChecked = true;
+                if (! retro && pr0.snare != 0 && pr0.snAmt > 0.f && ! (hp >= start - 1.0e-9 && hp - start <= std::abs (ppsH) * 1.0001))
+                    res.fail ("snare roll did not start on the build's first sample (first hit at beat " + juce::String (hp, 4) + ")");
+            }
+        }
+        if (pr0.snare != 0 && pr0.snAmt > 0.f && expectLand && hits.empty())
+            res.fail ("snare never played");
+
+        // ---- dropouts: every 1/16 note from the start of the build to a bar after the landing ----
+        {
+            const double endPpq = (expectLand ? land : (eventPpq >= 0.0 ? eventPpq : land)) + barBeats;
+            const int nWin = std::max (1, (int) std::ceil ((endPpq - start) * 4.0));
+            std::vector<double> wIn ((size_t) nWin, 0.0), wOut ((size_t) nWin, 0.0);
+            for (juce::int64 i = 0; i < total; ++i)
+            {
+                const double pi = ppqS[(size_t) i];
+                if (! std::isnan (pi))
+                {
+                    const int k = (int) std::floor ((pi - start) * 4.0);
+                    if (k >= 0 && k < nWin) wIn[(size_t) k] += inL[(size_t) i] * inL[(size_t) i] + inR[(size_t) i] * inR[(size_t) i];
+                }
+                if (i >= lat)
+                {
+                    const double po = ppqS[(size_t) (i - lat)];
+                    if (! std::isnan (po))
+                    {
+                        const int k = (int) std::floor ((po - start) * 4.0);
+                        if (k >= 0 && k < nWin) wOut[(size_t) k] += outL[(size_t) i] * outL[(size_t) i] + outR[(size_t) i] * outR[(size_t) i];
+                    }
+                }
+            }
+            for (int k = 0; k < nWin; ++k)
+                if (wIn[(size_t) k] > 1.0e-6)
+                    res.quietest = std::min (res.quietest, 10.0 * std::log10 ((wOut[(size_t) k] + 1.0e-12) / wIn[(size_t) k]));
+            if (! jumpDone && res.quietest < -12.0)
+                res.fail ("sound dropped out: a 1/16 note " + juce::String (res.quietest, 1) + " dB below the track");
+        }
+
+        if (sc.render)
+        {
+            res.audio.setSize (2, (int) total);
+            for (juce::int64 i = 0; i < total; ++i)
+            {
+                res.audio.setSample (0, (int) i, outL[(size_t) i]);
+                res.audio.setSample (1, (int) i, outR[(size_t) i]);
+            }
+        }
+        setRate (48000.0, 128.0);
+        gLoopKind = 0;
+        gInputGain = 0.5f;
+        return res;
+    }
+
+    struct MatrixStats
+    {
+        int runs = 0, passed = 0;
+        double worstLimit = 0.0, quietest = 1.0e9;
+        long snareHits = 0;
+        juce::StringArray failures;
+        void add (const Sc& sc, const ScOut& o)
+        {
+            ++runs;
+            worstLimit = std::max (worstLimit, o.maxLimitDb);
+            quietest = std::min (quietest, o.quietest);
+            snareHits += o.snareHits;
+            if (o.ok) ++passed;
+            else if (failures.size() < 40) failures.add (sc.name + ": " + o.why);
+        }
+        juce::String line (const juce::String& title) const
+        {
+            juce::String s = title.paddedRight (' ', 34) + (passed == runs ? "OK    " : "FAIL  ")
+                             + juce::String (passed) + "/" + juce::String (runs) + " pass; "
+                             + juce::String (snareHits) + " snare hits all on the grid" + (passed == runs ? "" : " (see failures)")
+                             + "; quietest 1/16 " + juce::String (quietest, 1) + " dB; most limiting "
+                             + juce::String (worstLimit, 1) + " dB";
+            for (auto& f : failures) s << "\n      - " << f;
+            return s;
+        }
+    };
+
+    juce::String condName (const Sc& sc)
+    {
+        return juce::String (kPresets[sc.preset].name) + ", " + juce::String (kBarsFor[sc.barsIdx]) + " bars, "
+               + juce::String (sc.sr / 1000.0, 1) + " kHz, block " + (sc.block > 0 ? juce::String (sc.block) : juce::String ("random"))
+               + ", " + juce::String (sc.bpm, 0) + (sc.bpm2 > 0.0 ? "->" + juce::String (sc.bpm2, 0) : juce::String()) + " BPM, "
+               + juce::String (sc.num) + "/" + juce::String (sc.den);
+    }
+
+    // A: every preset at every length (1-32 bars), 48 kHz, 512, 128 BPM, 4/4
+    MatrixStats matrixPresetsLengths()
+    {
+        MatrixStats st;
+        for (int i = 0; i < kNumPresets; ++i)
+            for (int li = 0; li < 6; ++li)
+            {
+                Sc sc;
+                sc.preset = i; sc.barsIdx = li; sc.loopKind = (i + li) % 3; sc.seed = (juce::uint32) (i * 7 + li);
+                sc.name = condName (sc);
+                st.add (sc, runScenario (sc));
+            }
+        return st;
+    }
+
+    // B: every combination of sample rate x block size x tempo x time signature (576), each with a
+    // different preset and length, alternating club / breakdown / song input and normal / loud level
+    MatrixStats matrixConditions()
+    {
+        MatrixStats st;
+        const double rates[4] = { 44100.0, 48000.0, 88200.0, 96000.0 };
+        const int blocks[8] = { 32, 64, 128, 256, 512, 1024, 2048, 0 };
+        const double tempos[6][2] = { { 60, 0 }, { 100, 0 }, { 128, 0 }, { 150, 0 }, { 174, 0 }, { 128, 174 } };
+        const int sigs[3][2] = { { 4, 4 }, { 3, 4 }, { 6, 8 } };
+        int k = 0;
+        for (auto sr : rates)
+            for (auto bl : blocks)
+                for (auto& tp : tempos)
+                    for (auto& sg : sigs)
+                    {
+                        Sc sc;
+                        sc.sr = sr; sc.block = bl; sc.bpm = tp[0]; sc.bpm2 = tp[1];
+                        sc.num = sg[0]; sc.den = sg[1];
+                        sc.preset = (k * 37) % kNumPresets;
+                        sc.barsIdx = (k + k / kNumPresets) % 4;          // 1, 2, 4 or 8 bars
+                        sc.loopKind = k % 3;
+                        sc.gain = (k / 3) % 2 == 0 ? 0.5f : 0.9f;
+                        sc.seed = (juce::uint32) (1000 + k);
+                        sc.name = condName (sc);
+                        st.add (sc, runScenario (sc));
+                        ++k;
+                    }
+        return st;
+    }
+
+    // C: host behaviour during a build, for 1, 2, 4 and 8 bars, a beat-repeat preset and a plain one,
+    // at 48 kHz / 512 and at 44.1 kHz with random blocks
+    MatrixStats matrixBehaviour()
+    {
+        MatrixStats st;
+        int plain = 0;
+        for (int i = 0; i < kNumPresets; ++i)
+            if (juce::String (kPresets[i].name) == "Impact Only") plain = i;
+        struct B { const char* what; void (*set) (Sc&); };
+        const B cases[] = {
+            { "LIFT automated exactly on a bar line", [] (Sc& s) { s.pressPpq = 8.0; s.splitAtPress = true; } },
+            { "LIFT pressed twice (on, then off mid-build)", [] (Sc& s) { s.press2Frac = 0.5; } },
+            { "preset changed mid-build", [] (Sc& s) { s.presetFrac = 0.5; s.presetTo = 16; } },
+            { "host bypass on/off mid-build", [] (Sc& s) { s.bypassFrac = 0.25; } },
+            { "transport stopped mid-build", [] (Sc& s) { s.stopFrac = 0.5; } },
+            { "loop: timeline jumps back 2 bars mid-build", [] (Sc& s) { s.jumpFrac = 0.6; s.jumpBy = -8.0; } },
+            { "timeline jumps forward 2 beats mid-build", [] (Sc& s) { s.jumpFrac = 0.4; s.jumpBy = 2.0; } },
+            { "timeline jumps past the landing", [] (Sc& s) { s.jumpFrac = 0.5; s.jumpBy = 64.0; } },
+            { "LIFT pressed late in the first beat", [] (Sc& s) { s.pressPpq = 4.9; } },
+        };
+        int k = 0;
+        for (const auto& c : cases)
+            for (int pi = 0; pi < 2; ++pi)
+                for (int li = 0; li < 4; ++li)
+                    for (int cond = 0; cond < 2; ++cond)
+                    {
+                        Sc sc;
+                        sc.preset = pi == 0 ? 0 : plain;
+                        sc.barsIdx = li;
+                        if (cond == 1) { sc.sr = 44100.0; sc.block = 0; }
+                        c.set (sc);
+                        if (sc.jumpBy < 0.0 && kBarsFor[li] < 4) continue;   // a 2-bar loop needs a build that long
+                        sc.seed = (juce::uint32) (5000 + k++);
+                        sc.name = juce::String (c.what) + " (" + condName (sc) + ")";
+                        st.add (sc, runScenario (sc));
+                    }
+        return st;
+    }
+
+    juce::String stripCpu (juce::String s)
+    {
+        for (;;)
+        {
+            const int i = s.indexOf ("CPU ");
+            if (i < 0) return s;
+            const int j = s.indexOfChar (i, '%');
+            if (j < 0) return s;
+            s = s.substring (0, i) + s.substring (j + 1);
+        }
+    }
+}
+
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -680,8 +1223,59 @@ int main (int argc, char** argv)
         report << line << "\n";
         if (! k.ok) ++failures;
     }
-    report << "\n" << (failures == 0 ? "ALL PRESETS PASSED" : juce::String (failures) + " PRESET(S) FAILED") << "\n";
+    {
+        // the impact must also be in tune at 44.1 kHz
+        setRate (44100.0, 128.0);
+        auto k = checkKeys();
+        setRate (48000.0, 128.0);
+        const auto line = juce::String ("SONG KEY at 44.1 kHz              ") + (k.ok ? "OK    " : "FAIL  ") + k.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! k.ok) ++failures;
+    }
+    {
+        report << "\nEXTENDED CHECKS (each run: landing on the exact sample, impact there, every snare hit on the grid,\n"
+                  "no 1/16 note more than 12 dB under the track, never above -0.3 dBFS, at most 6 dB limiting,\n"
+                  "no NaN, output identical to the input while idle)\n";
+        auto addM = [&] (const juce::String& title, const MatrixStats& st)
+        {
+            const auto line = st.line (title);
+            std::printf ("\n%s\n", line.toRawUTF8());
+            report << line << "\n";
+            if (st.passed != st.runs) ++failures;
+        };
+        addM ("EVERY PRESET x EVERY LENGTH", matrixPresetsLengths());
+        addM ("RATES x BLOCKS x TEMPOS x METERS", matrixConditions());
+        addM ("HOST EVENTS DURING A BUILD", matrixBehaviour());
+    }
+    {
+        // renders: every preset at 2 and 4 bars on the test song (a bar of song, the build, 2 bars after)
+        const auto dir = outDir.getChildFile ("renders");
+        dir.createDirectory();
+        int bad = 0;
+        for (int i = 0; i < kNumPresets; ++i)
+            for (int li : { 1, 2 })
+            {
+                Sc sc;
+                sc.preset = i; sc.barsIdx = li; sc.loopKind = 2; sc.render = true; sc.seed = (juce::uint32) (9000 + i);
+                sc.name = "render " + condName (sc);
+                auto o = runScenario (sc);
+                if (! o.ok) { ++bad; report << "  render failed: " << sc.name << ": " << o.why << "\n"; }
+                writeWav (dir.getChildFile (juce::String (i + 1).paddedLeft ('0', 3) + " " + juce::String (kPresets[i].name)
+                                                .replaceCharacters ("/\\:*?\"<>|", "---------")
+                                            + " - " + juce::String (kBarsFor[li]) + " bars.wav"), o.audio);
+            }
+        const auto line = juce::String ("RENDERS (200 WAVs on the test song) ") + (bad == 0 ? "OK    " : "FAIL  ")
+                          + juce::String (200 - bad) + "/200 also passed every check above";
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (bad != 0) ++failures;
+    }
+    report << "\n" << (failures == 0 ? "ALL CHECKS PASSED" : juce::String (failures) + " CHECK(S) FAILED") << "\n";
     outDir.getChildFile ("report.txt").replaceWithText (report);
+    // the deterministic part (no CPU timings) plus a fingerprint of every output sample: the CI
+    // runs the whole check twice and requires this file to be identical
+    outDir.getChildFile ("results.txt").replaceWithText (stripCpu (report) + "\nAUDIO FINGERPRINT " + juce::String::toHexString ((juce::int64) gDigest) + "\n");
     std::printf ("\n%s\n", failures == 0 ? "ALL PRESETS PASSED" : (juce::String (failures) + " PRESET(S) FAILED").toRawUTF8());
 
     // Interface screenshot: preset 1, stopped 60% into its build
@@ -697,6 +1291,17 @@ int main (int argc, char** argv)
         juce::FileOutputStream os (png);
         juce::PNGImageFormat().writeImageToStream (img, os);
         std::printf ("wrote %s\n", png.getFullPathName().toRawUTF8());
+        // the same in the Patriot colour scheme (white with deep blues)
+        ed.reset();
+        proc.apvts.state.setProperty ("theme", 13, nullptr);
+        ed.reset (proc.createEditor());
+        ed->setSize (960, 810);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (600);
+        const auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        const auto png2 = outDir.getChildFile ("interface-patriot.png");
+        png2.deleteFile();
+        juce::FileOutputStream os2 (png2);
+        juce::PNGImageFormat().writeImageToStream (img2, os2);
     }
 
     return failures == 0 ? 0 : 1;

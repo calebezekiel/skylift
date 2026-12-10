@@ -17,6 +17,7 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -50,6 +51,8 @@ public:
     std::atomic<int>   onsetCount { 0 };     // increments on every detected hit in the input
     std::atomic<int>   dropCount { 0 };      // increments each time the impact fires
     std::atomic<juce::int64> dropSample { -1 }; // sample (counted since prepareToPlay) where the last impact started
+    std::atomic<juce::int64> landSample { -1 }; // sample where the last build landed (impact or not)
+    juce::int64 snareHitLog[256] {};       // sample of each snare hit (ring, index = hit number % 256), for the check
     std::atomic<int>   autoState { 0 };      // 0 idle, 1 armed, 2 building, 3 at peak, 4 drop armed
     std::atomic<bool>  hostSynced { false }; // true while the host transport is running and giving beat positions
     std::atomic<bool>  autoDriving { false }; // true while Auto Build (or its drop cut) sets the build level
@@ -97,6 +100,7 @@ private:
     // The build is locked to the host timeline: it runs from buildStartPpq for buildLen quarter notes,
     // so the impact always lands on the line where it ends.
     double buildStartPpq = 0.0, buildLen = 16.0;
+    float releaseB = 0.f, releaseStep = 0.f; // LIFT pressed again: the build glides back out over 0.25 s
     bool wasPlaying = false;
     // Level guard: keeps the music within 6 dB of the dry track while building (never drops out)
     float guardIn = 0.f, guardMus = 0.f, guardX = 0.f, guardK = 0.f, guardG = 1.f, guardA = 0.001f, guardAtk = 0.01f, guardRel = 0.001f;
@@ -142,6 +146,7 @@ private:
     void startDrop (int iType, int gapSamples);
     void beginBuild (double startPpq, double lenBeats);
     void cancelBuild();
+    void stopBuild();
     void fireImpact();
 
     // ---- output stage (built for the master bus) ----

@@ -101,15 +101,95 @@ jobs:
       - name: Build the check tool
         run: cmake --build build --config Release --target SkyliftCheck -j 4
 
-      - name: Run the preset check
+      - name: Run the full check (first time)
         shell: bash
         run: |
           EXE=$(find build -name "SkyliftCheck.exe" | head -1)
           echo "Tool: $EXE"
           "$EXE" check-output
 
+      - name: Run it again and confirm the results are identical
+        if: always()
+        shell: bash
+        run: |
+          EXE=$(find build -name "SkyliftCheck.exe" | head -1)
+          "$EXE" check-output-2 || true
+          if cmp -s check-output/results.txt check-output-2/results.txt; then
+            echo "IDENTICAL: both runs produced the same results and the same audio" | tee -a check-output/report.txt
+          else
+            echo "DIFFERENT: the two runs did not match" | tee -a check-output/report.txt
+            diff check-output/results.txt check-output-2/results.txt | head -50
+            exit 1
+          fi
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Skylift-Check
-          path: check-output
+          path: |
+            check-output/report.txt
+            check-output/results.txt
+            check-output/*.png
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Skylift-Renders
+          path: check-output/renders
+          retention-days: 3
+
+  # pluginval (the standard plugin validator) at its strictest level, on the built installers
+  pluginval-mac:
+    needs: mac
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Skylift-Mac-Installer
+
+      - name: Install the plugin and get pluginval
+        run: |
+          sudo installer -pkg Skylift-Mac-Installer.pkg -target /
+          sudo killall -9 AudioComponentRegistrar 2>/dev/null || true
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+
+      - name: pluginval VST3 (strictness 10)
+        run: |
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
+            --timeout-ms 1800000 --output-dir logs-vst3 /Library/Audio/Plug-Ins/VST3/Skylift.vst3
+
+      - name: pluginval AU (strictness 10)
+        if: always()
+        run: |
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
+            --timeout-ms 1800000 --output-dir logs-au /Library/Audio/Plug-Ins/Components/Skylift.component
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pluginval-mac
+          path: logs-*
+
+  pluginval-windows:
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Skylift-Windows
+
+      - name: pluginval VST3 (strictness 10)
+        shell: bash
+        run: |
+          7z x -y Skylift-Windows.zip -opkg > /dev/null
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x -y pluginval.zip -opv > /dev/null
+          ./pv/pluginval.exe --strictness-level 10 --validate-in-process \
+            --timeout-ms 1800000 --output-dir logs-vst3 pkg/Skylift.vst3
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pluginval-windows
+          path: logs-vst3

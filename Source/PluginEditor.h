@@ -3,6 +3,45 @@
 #include "PluginProcessor.h"
 #include "SkyliftLookAndFeel.h"
 #include "PortalView.h"
+#include "Presets.h"
+
+// The preset box keeps the full flat list (so host automation and saved sessions map 1:1), but its
+// menu shows the presets by category, plus a View All list. Item ids: 1 = Custom, preset i = i + 2.
+class PresetBox : public juce::ComboBox
+{
+public:
+    void showPopup() override
+    {
+        juce::PopupMenu menu;
+        const int sel = getSelectedId();
+        for (int c = 0; c < kNumPresetCategories; ++c)
+        {
+            juce::PopupMenu sub;
+            bool has = false;
+            for (int i = 0; i < kNumPresets; ++i)
+                if (kPresets[i].cat == c)
+                {
+                    sub.addItem (i + 2, juce::String (i + 1) + ". " + kPresets[i].name, true, sel == i + 2);
+                    has = has || sel == i + 2;
+                }
+            menu.addSubMenu (kPresetCategories[c], sub, true, nullptr, has);
+        }
+        menu.addSeparator();
+        juce::PopupMenu all;
+        for (int i = 0; i < kNumPresets; ++i)
+            all.addItem (i + 2, juce::String (i + 1) + ". " + kPresets[i].name, true, sel == i + 2);
+        menu.addSubMenu ("View All (" + juce::String (kNumPresets) + ")", all);
+
+        menu.setLookAndFeel (&getLookAndFeel());
+        juce::Component::SafePointer<PresetBox> safe (this);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()),
+                            [safe] (int result)
+                            {
+                                if (safe != nullptr && result > 0)
+                                    safe->setSelectedId (result);
+                            });
+    }
+};
 
 class SkyliftEditor : public juce::AudioProcessorEditor,
                       private juce::Timer
@@ -33,7 +72,8 @@ private:
 
     PortalView portal;
     juce::Slider build, filter, repeat, riser, impact, snare, space;
-    juce::ComboBox presetBox, barsBox, curveBox, snapBox, fBox, rBox, sBox, iBox, snBox, spBox;
+    PresetBox presetBox;
+    juce::ComboBox barsBox, curveBox, snapBox, fBox, rBox, sBox, iBox, snBox, spBox;
     juce::TextButton startBtn { "LIFT" };
 
     std::unique_ptr<SA> buildA, filterA, repeatA, riserA, impactA, snareA, spaceA;

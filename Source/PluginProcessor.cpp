@@ -92,7 +92,9 @@ namespace
     {
         switch (type)
         {
-            case 2:  return std::pow (2.0, -3.0 * std::pow ((double) b, 1.5));
+            // Smooth: more, smaller steps (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32), each on the grid
+            case 2:  return b < 0.25f ? 1.0 : b < 0.5f ? 0.5 : b < 0.625f ? 1.0 / 3.0 : b < 0.75f ? 0.25
+                          : b < 0.875f ? 1.0 / 6.0 : 0.125;
             case 4:  return b < 0.5f ? 0.5 : b < 0.75f ? 1.0 / 3.0 : b < 0.875f ? 0.25 : 0.125;
             default: return b < 0.5f ? 1.0 : b < 0.75f ? 0.5 : b < 0.875f ? 0.25 : 0.125;
         }
@@ -270,6 +272,7 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     resetKeyDetect();
 
     snT = 10.0; snPhase = 0.0; snAcc = 0.0; snVel = 0.f; snWasOn = false;
+    releaseB = 0.f;
     finalPhrase = false;
     autoDropGap = false;
     autoDriving.store (false);
@@ -409,6 +412,23 @@ void SkyliftProcessor::beginBuild (double startPpq, double lenBeats)
     resetKeyDetect();
 }
 
+// LIFT pressed a second time: switch the build off. The effects glide back out (no click, no
+// impact), and the next press starts a fresh build.
+void SkyliftProcessor::stopBuild()
+{
+    if (autoActive)
+    {
+        releaseB = juce::jmax (releaseB, lastBuild);
+        releaseStep = releaseB / (float) (0.25 * sr);
+    }
+    startPending = false;
+    autoActive = false;
+    autoFrac = 0.0;
+    dropPending = false;
+    finalPhrase = false;
+    stage = 0;
+}
+
 // The transport stopped mid-build: forget it (pressing play again starts clean)
 void SkyliftProcessor::cancelBuild()
 {
@@ -425,6 +445,7 @@ void SkyliftProcessor::cancelBuild()
 
 void SkyliftProcessor::startDrop (int iType, int gapSamples)
 {
+    landSample.store (sampleIdx);
     autoActive = false;
     autoFrac = 0.0;
     dropLatched = true; // ignore the manual Build knob until it is pulled back down
@@ -439,6 +460,29 @@ void SkyliftProcessor::startDrop (int iType, int gapSamples)
     if (gapSamples <= 0 && iType != 0)
     {
         fireImpact();
+    }
+}
+
+// Host bypass (the device on/off switch): pass the audio through with the same latency as when
+// active, so switching is seamless and the track stays in time.
+void SkyliftProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    const int numCh = juce::jmin (kMaxCh, buffer.getNumChannels());
+    for (int c = numCh; c < buffer.getNumChannels(); ++c)
+        buffer.clear (c, 0, buffer.getNumSamples());
+    if (la <= 0 || numCh == 0 || dDry[0].empty()) return;
+    for (int s = 0; s < buffer.getNumSamples(); ++s)
+    {
+        for (int c = 0; c < numCh; ++c)
+        {
+            float* d = buffer.getWritePointer (c);
+            const float in = d[s];
+            d[s] = dDry[c][(size_t) dPos];
+            dDry[c][(size_t) dPos] = in;
+            dWet[c][(size_t) dPos] = in;
+        }
+        dPos = (dPos + 1) % la;
+        ++sampleIdx;
     }
 }
 
@@ -502,13 +546,17 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     // Detect a transport jump (relocate / loop) so we don't mistake it for a grid line
     const bool jumped = ! havePrev || justStarted || std::abs (ppq0 - expectedPpq) > 4.0 * pps * n + 1.0e-6;
-    // A loop or relocate while building: move the build with the timeline, so it keeps its length
-    // and (for a loop of whole bars) still ends on a bar line.
+    // A loop (the timeline jumped back) while building: move the build with it, so it keeps its
+    // length and, for a loop of whole bars, still lands on a bar line. A jump forward (or time spent
+    // bypassed) leaves it locked to the bars it was started on.
     if (havePrev && jumped && ! justStarted && synced)
     {
         const double delta = ppq0 - expectedPpq;
-        if (autoActive) buildStartPpq += delta;
-        if (dropPending) dropTarget += delta;
+        if (delta < 0.0)
+        {
+            if (autoActive) buildStartPpq += delta;
+            if (dropPending) dropTarget += delta;
+        }
     }
     havePrev = true;
     if (hostStopped && (autoActive || dropPending))
@@ -543,9 +591,9 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     const double snapUnit = snap == 2 ? barBeats : snap == 1 ? 1.0 : 0.0;
 
-    // AUTO BUILD: any change of the toggle starts a ramp (ignored while one is running or armed,
-    // so a momentary pad that sends press+release only starts it once). With Snap on, it arms
-    // and starts on the next beat/bar line so the build lands exactly on the grid.
+    // LIFT: each press (any change of the toggle) switches the build on or off. On: it starts on
+    // the bar (see below) so it lands exactly on the grid. Off: it glides back out. (A MIDI pad
+    // that sends press and release counts as two presses: map it in toggle mode.)
     if (autoVal != lastAutoVal)
     {
         lastAutoVal = autoVal;
@@ -569,6 +617,8 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             else
                 beginBuild (ppq0, lenBeats);
         }
+        else if (startPending || autoActive)
+            stopBuild(); // pressed again while armed or building: off
     }
 
     // DROP: ignored if nothing is building, so press+release of a pad only fires once.
@@ -657,6 +707,8 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             beginBuild (snapUnit > 0.0 ? lineAt : p, bars * barBeats);
 
         const double halfSample = 0.5 * pps;
+        if (dropPending && s == 0 && jumped && dropTarget - p < -halfSample)
+            dropPending = false; // jumped past the drop line: no late impact
         if (dropPending && dropTarget - p <= halfSample)
         {
             // DROP pressed: the impact lands exactly on the line (no silence before it)
@@ -665,6 +717,8 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         }
 
         // ---- current build position (0..1), read from the host timeline ----
+        if (autoActive && s == 0 && jumped && buildStartPpq + buildLen - p < -halfSample)
+            stopBuild(); // jumped past the landing: switch off quietly rather than land late
         if (autoActive)
         {
             autoFrac = juce::jlimit (0.0, 1.0, (p - buildStartPpq) / buildLen);
@@ -694,6 +748,11 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         else
         {
             b = manualSm.getNextValue();
+            if (releaseB > 0.f)
+            {
+                b = juce::jmax (b, releaseB);
+                releaseB = juce::jmax (0.f, releaseB - releaseStep);
+            }
         }
         const float bs = shapeCurve (curveType, juce::jlimit (0.f, 1.f, b));
 
@@ -854,23 +913,13 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         float snOut = 0.f;
         if (snType > 0)
         {
-            const bool on = (autoActive || b > 1.0e-6f) && gapRemaining == 0;
+            const bool on = (autoActive || b > 1.0e-6f) && gapRemaining == 0 && releaseB <= 0.f;
             const double unit = snareUnit (snType, b);
             bool hit = false;
             if (on)
             {
-                if (snType == 2)
-                {
-                    // Smooth roll: a free-running accelerating pulse that starts with the build
-                    if (! snWasOn) { snAcc = 0.0; hit = true; }
-                    else
-                    {
-                        snAcc += pps / unit;
-                        if (snAcc >= 1.0) { snAcc -= std::floor (snAcc); hit = true; }
-                    }
-                }
-                else
-                    hit = gridIdx (p, unit) != gridIdx (p - pps, unit);
+                // every roll type hits exactly on the host grid (lines counted from the bar start)
+                hit = gridIdx (p, unit) != gridIdx (p - pps, unit);
             }
             snWasOn = on;
 
@@ -883,6 +932,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 snF0 = sd.f0 * (1.f + sd.fRise * b);                  // pitch rises with the build
                 // decay fast enough that each hit has room before the next one
                 snDecay = juce::jmax (sd.noiseRate, (float) (3.5 / (unit * spb / sr)));
+                snareHitLog[snareHits.load() % 256] = sampleIdx;
                 snareHits.fetch_add (1);
             }
 
@@ -900,9 +950,9 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 if (snType == 3) // clap: three quick bursts, then the tail
                 {
                     float e = 0.f;
-                    for (float tk : { 0.f, 0.009f, 0.018f })
+                    for (float tk : { 0.f, 0.006f, 0.012f })
                         if (t >= tk) e = juce::jmax (e, std::exp (-(t - tk) * 220.f));
-                    nEnv = juce::jmax (e, t >= 0.018f ? 0.7f * std::exp (-(t - 0.018f) * snDecay) : 0.f);
+                    nEnv = juce::jmax (e, t >= 0.012f ? 0.7f * std::exp (-(t - 0.012f) * snDecay) : 0.f);
                 }
                 const float nz = snNoiseF.processSample (0, rng.nextFloat() * 2.f - 1.f) * nEnv * sd.noise;
                 snOut = (body + nz) * snVel * snareAmt * 0.55f * attack;
