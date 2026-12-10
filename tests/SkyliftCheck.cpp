@@ -1298,27 +1298,32 @@ namespace
             for (int s = 0; s < kBlock; ++s) out.push_back (buf.getSample (0, s) + buf.getSample (1, s));
         }
         gLoopKind = 0;
-        // high-frequency energy per 64-sample frame
+        // energy per 64-sample frame of the output, and of the dry song as the level reference
+        // (a swoosh or the impact must not hide the drums: the threshold follows the song)
         const int F = 64;
         std::vector<double> e (out.size() / F, 0.0);
         for (size_t k = 0; k < e.size(); ++k)
-            for (int i = 0; i < F; ++i)
-            {
-                const size_t j = k * F + (size_t) i;
-                const double d = j > 0 ? (double) out[j] - (double) out[j - 1] : 0.0;
-                e[k] += d * d;
-            }
-        // loudness reference: the build itself (before the impact, which is far louder)
-        const size_t k0 = (size_t) (2.0 * kSpb / F), k1 = e.size();
-        const size_t kLand = (size_t) ((19.75 * kSpb + lat) / F);
+            for (int i = 0; i < F; ++i) { const double v = out[k * F + (size_t) i]; e[k] += v * v; }
         double eMax = 0.0;
-        for (size_t k = k0; k < kLand && k < e.size(); ++k) eMax = std::max (eMax, e[k]);
+        {
+            juce::AudioBuffer<float> ref (2, F);
+            gLoopKind = 2;
+            for (juce::int64 pos = 0; pos + F <= (juce::int64) (8.0 * kSpb); pos += F)
+            {
+                makeLoop (ref, (int) pos);
+                double en = 0.0;
+                for (int i = 0; i < F; ++i) { const double v = ref.getSample (0, i) + ref.getSample (1, i); en += v * v; }
+                eMax = std::max (eMax, en);
+            }
+            gLoopKind = 0;
+        }
+        const size_t k0 = (size_t) (2.0 * kSpb / F), k1 = e.size();
         const double unit = 0.125 * kSpb; // samples per 1/32 note
         for (size_t k = std::max<size_t> (k0, 5); k < k1; ++k)
         {
             double prev = 0.0;
             for (size_t q = k - 4; q < k; ++q) prev = std::max (prev, e[q]);
-            if (e[k] < 0.05 * eMax || e[k] < 4.0 * prev) continue; // only strong, sharp hits
+            if (e[k] < 0.02 * eMax || e[k] < 4.0 * prev) continue; // only clear, sharp hits (kick, clap, snare)
             ++r.onsets;
             const double c = (double) (k * F) + 0.5 * F - lat;
             const double dist = std::abs (c - std::round (c / unit) * unit);
