@@ -1069,8 +1069,8 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                     wantK = juce::jmin (1.f, std::sqrt (rest / guardX));
             }
             // check the real result too: near the cutoff the filtered and dry signals partly cancel, so
-            // if the output itself is still more than 6 dB under the track, bring the whole dry track in
-            if (b > 1.0e-6f && guardIn > 1.0e-10f && guardOut < target) { wantG = 1.f; wantK = 1.f; }
+            // if the output itself is still more than 6 dB under the track, crossfade to the dry track
+            if (b > 1.0e-6f && guardIn > 1.0e-10f && guardOut < target) { wantG = 0.f; wantK = 1.f; } // crossfade to the dry track: never louder than it
             guardG += (wantG > guardG ? guardAtk : guardRel) * (wantG - guardG);
             guardK += (wantK > guardK ? guardAtk : guardRel) * (wantK - guardK);
             float eOut = 0.f;
