@@ -1203,6 +1203,9 @@ namespace
             juce::AudioBuffer<float> buf (2, kBlock);
             juce::MidiBuffer midi;
             int seen = 0;
+            buf.setSize (2, 0, false, false, true);
+            proc.processBlock (buf, midi); // running before LIFT is pressed (the first block reads the controls)
+            buf.setSize (2, kBlock, false, false, true);
             for (juce::int64 pos = 0; pos < total; pos += kBlock)
             {
                 if (pos == 0)
