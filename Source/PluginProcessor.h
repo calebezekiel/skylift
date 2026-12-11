@@ -141,7 +141,7 @@ private:
     juce::Reverb swellVerb;
     juce::dsp::StateVariableTPTFilter<float> swellHp;
     static constexpr int kShep = 7;
-    double shepPh[kShep] {}, shepPos = 0.0;
+    double shepPh[kShep] {}, shepPos = 0.0, shepSemi = 9.0;
     int shepRoot = -1;
     float hitEnv = 0.f, hitAvg = 1.0e-4f;
 

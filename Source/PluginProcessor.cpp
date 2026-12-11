@@ -364,7 +364,7 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     swellVerb.setSampleRate (sr);
     swellVerb.reset();
     for (auto& ph : shepPh) ph = 0.0;
-    shepPos = 0.0; shepRoot = -1; hitEnv = 0.f; hitAvg = 1.0e-4f;
+    shepPos = 0.0; shepRoot = -1; shepSemi = 9.0; hitEnv = 0.f; hitAvg = 1.0e-4f;
     // Impact reverb: a big hall for the tail after the hit
     juce::Reverb::Parameters ip;
     ip.roomSize = 0.92f; ip.damping = 0.45f; ip.wetLevel = 1.f; ip.dryLevel = 0.f; ip.width = 1.f;
@@ -1215,11 +1215,19 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             if (shepPos >= 1.0)
             {
                 shepPos -= 1.0;
-                for (int k = 0; k < kShep - 1; ++k) shepPh[k] = shepPh[k + 1];
-                shepPh[kShep - 1] = 0.0;
+                // every partial has climbed an octave: it becomes the next one up (same pitch, same
+                // phase), the top one (silent, far up the bell) drops off and a new one starts at the bottom
+                for (int k = kShep - 1; k > 0; --k) shepPh[k] = shepPh[k - 1];
+                shepPh[0] = 0.0;
             }
+            // glide (never jump) to the detected root, the short way round, over about half a second,
+            // so finding the key mid-build makes no audible hit
             const int root = shepRoot >= 0 ? shepRoot : 9;
-            const double base = 440.0 * std::pow (2.0, (24 + root - 69) / 12.0); // the root, 2 octaves below middle C's octave
+            double to = (double) root;
+            while (to - shepSemi > 6.0) to -= 12.0;
+            while (shepSemi - to > 6.0) to += 12.0;
+            shepSemi += (to - shepSemi) * (1.0 - std::exp (-1.0 / (0.5 * sr)));
+            const double base = 440.0 * std::pow (2.0, (24.0 + shepSemi - 69.0) / 12.0); // the root, low octave
             float sum = 0.f, sumR = 0.f;
             for (int k = 0; k < kShep; ++k)
             {
