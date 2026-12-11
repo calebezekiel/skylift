@@ -43,43 +43,47 @@ namespace
         }
     }
 
-    // ---- THE STEP PLAN (one schedule for the beat repeat AND the snare roll) ----
-    // A build of `len` beats is: the repeat part, then (for Lift builds) the LIVE BAR: the last
-    // bar plays the loop itself at normal speed, with nothing below 300 Hz, and the impact lands
-    // on the 1 after it. The repeat part holds beat one of the loop and steps 1 -> 2 -> 4 -> 8
-    // hits per beat; the snare roll plays exactly one hit per repeat slice, so the two always move
-    // together. Every step starts on a bar, beat or half/quarter-beat line.
-    struct StepPlan { double s2 = 0, s3 = 0, s4 = 0, live = 0; }; // beats from the build start
+    // ---- THE STEP PLAN (one schedule for the beat repeat AND the pulse) ----
+    // A build of `len` beats hears beat one, then holds it to the drop, cut into 1/4, 1/8, 1/16,
+    // then 1/32 notes. Standard: each step lasts exactly a quarter of the build (a 4-bar build:
+    // one bar each). The pulse plays one burst per slice, so the two always move together. The
+    // last bar of a Lift build has nothing below 300 Hz; the repeat never stops before the drop.
+    struct StepPlan { double s2 = 0, s3 = 0, s4 = 0, cut = 0; }; // beats from the build start
 
-    inline double floorToGrid (double x, double barBeats)
+    // the largest of bar / beat / half / quarter beat that fits in x
+    inline double gridFor (double x, double barBeats)
     {
         for (double g : { barBeats, 1.0, 0.5, 0.25 })
-            if (x >= g - 1.0e-9)
-                return std::floor (x / g + 1.0e-9) * g;
+            if (x >= g - 1.0e-9) return g;
         return 0.25;
     }
+    inline double floorTo (double x, double g) { return std::floor (x / g + 1.0e-9) * g; }
 
-    // shape 0 = standard (half the repeat part on 1 per beat, then a quarter on 2, an eighth each
-    // on 4 and 8); shape 1 = late burst (three quarters on 1 per beat, then a fast run)
-    inline StepPlan makePlan (int shape, double len, double barBeats, bool liveBar)
+    // shape 0 = even quarters (presets); shape 1 = late burst (three quarters on 1/4 notes, then
+    // 1/8, 1/16, 1/32 a twelfth each; manual only)
+    inline StepPlan makePlan (int shape, double len, double barBeats, bool lowCutBar)
     {
-        const double live = ! liveBar ? 0.0
-                          : len >= 2.0 * barBeats - 1.0e-9 ? barBeats
-                          : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
-        const double R = juce::jmax (0.25, len - live);
-        const double q = juce::jmin (R, floorToGrid (R * (shape == 1 ? 0.75 : 0.5), barBeats));
-        const double e = juce::jmin (R - q, floorToGrid ((R - q) * 0.5, barBeats));
-        const double s = juce::jmin (R - q - e, floorToGrid ((R - q - e) * 0.5, barBeats));
         StepPlan p;
-        p.s2 = q; p.s3 = q + e; p.s4 = q + e + s; p.live = R;
+        if (shape == 1)
+        {
+            const double g = gridFor (len / 12.0, barBeats);
+            p.s2 = floorTo (len * 0.75, g); p.s3 = floorTo (len * (0.75 + 1.0 / 12.0), g); p.s4 = floorTo (len * (0.75 + 2.0 / 12.0), g);
+        }
+        else
+        {
+            const double g = gridFor (len / 4.0, barBeats);
+            p.s2 = floorTo (len * 0.25, g); p.s3 = floorTo (len * 0.5, g); p.s4 = floorTo (len * 0.75, g);
+        }
+        const double lastBar = len >= 2.0 * barBeats - 1.0e-9 ? barBeats : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
+        p.cut = lowCutBar && lastBar > 0.0 ? len - lastBar : 1.0e9;
         return p;
     }
 
-    // Step (1..4 = 1, 2, 4, 8 hits per beat) at `pos` beats into the build; 5 = the live bar
+    // Step (1..4 = 1/4, 1/8, 1/16, 1/32 notes) at `pos` beats into the build
     inline int planStep (const StepPlan& p, double pos)
     {
         pos += 1.0e-9;
-        return pos < p.s2 ? 1 : pos < p.s3 ? 2 : pos < p.s4 ? 3 : pos < p.live ? 4 : 5;
+        return pos < p.s2 ? 1 : pos < p.s3 ? 2 : pos < p.s4 ? 3 : 4;
     }
 
     // Repeat styles that follow the step plan (lockstep with the snare)
@@ -120,17 +124,20 @@ namespace
     constexpr float kLiveCut = 300.f;
     constexpr float kLiveQ1 = 0.5412f, kLiveQ2 = 1.3066f;
 
-    // Snare voice per type: tone pitch at the start and how far it rises, body decay,
-    // noise decay, noise filter cutoff at the start and its rise, tone and noise levels
-    struct SnareDef { float f0, fRise, bodyRate, noiseRate, cut0, cutRise, tone, noise; };
-    const SnareDef kSnare[6] =
+    // PULSE voice per type (replaces the snare roll): a short burst of white noise through a
+    // band-pass whose centre rises with the build, one burst per repeat slice. No pitch, so it
+    // fits any key; stereo noise (different in each ear) for width.
+    //   lo/hi: band centre at the start / end of the build; q: band width; gate: how much of
+    //   its slot a burst lasts (it has died away by the next one); level; width (0 mono, 1 wide)
+    struct PulseDef { float lo, hi, q, gate, level, width; };
+    const PulseDef kPulse[6] =
     {
-        { 185.f, 0.75f, 30.f, 16.f, 1200.f, 2000.f, 0.50f, 0.80f }, // Off (unused)
-        { 185.f, 0.75f, 30.f, 16.f, 1200.f, 2000.f, 0.50f, 0.80f }, // Classic roll
-        { 185.f, 0.75f, 30.f, 16.f, 1200.f, 2000.f, 0.50f, 0.80f }, // Smooth roll
-        {   0.f, 0.00f, 30.f, 14.f, 1300.f, 1500.f, 0.00f, 1.00f }, // Clap roll (band-passed)
-        { 200.f, 0.50f, 34.f, 22.f, 1500.f, 2500.f, 0.45f, 0.90f }, // Trap roll
-        { 230.f, 0.60f, 40.f, 30.f, 2500.f, 2500.f, 0.40f, 0.85f }, // Tight roll
+        { 2000.f,  7000.f, 0.9f, 0.55f, 0.00f, 0.6f }, // Off (unused)
+        { 2000.f,  7000.f, 0.9f, 0.55f, 0.60f, 0.6f }, // Noise pulse: the all-rounder
+        { 1200.f,  4500.f, 0.7f, 0.75f, 0.55f, 0.4f }, // Soft pulse: lower, longer, smoother
+        { 5000.f, 11000.f, 0.8f, 0.50f, 0.55f, 0.8f }, // Air pulse: high and airy
+        { 2500.f,  8000.f, 1.2f, 0.30f, 0.70f, 0.5f }, // Tight pulse: short ticks
+        { 1800.f,  6500.f, 0.8f, 0.60f, 0.60f, 1.0f }, // Wide pulse: fully stereo
     };
 }
 
@@ -198,9 +205,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkyliftProcessor::createLayo
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "drop", 1 }, "Drop", false));
 
     // Added in 0.3: snare roll and space (new IDs, so older projects still load)
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "snType", 1 }, "Snare Type",
-        StringArray { "Off", "Classic roll", "Smooth roll", "Clap roll", "Trap roll", "Tight roll" }, d.snare));
-    l.add (amount ("snare", "Snare Roll", d.snAmt));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "snType", 1 }, "Pulse Type",
+        StringArray { "Off", "Noise pulse", "Soft pulse", "Air pulse", "Tight pulse", "Wide pulse" }, d.snare));
+    l.add (amount ("snare", "Pulse", d.snAmt));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "spType", 1 }, "Space Type",
         StringArray { "Off", "Reverb rise", "Echo rise", "Narrow", "Reverb + narrow", "Echo + reverb wash" }, d.space));
     l.add (amount ("space", "Space", d.spAmt));
@@ -296,7 +303,7 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     snT = 10.0; snPhase = 0.0; snAcc = 0.0; snVel = 0.f; snWasOn = false;
     releaseB = 0.f;
-    liveBar = false;
+    lastBar = false;
     autoDropGap = false;
     autoDriving.store (false);
 
@@ -307,8 +314,9 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     noiseF.prepare (spec);  noiseF.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
     punchHp.prepare (spec); punchHp.setType (juce::dsp::StateVariableTPTFilterType::highpass);
     punchHp.setCutoffFrequency (90.f); punchHp.setResonance (0.7f); punchHp.reset();
-    snNoiseF.prepare (spec); snNoiseF.setType (juce::dsp::StateVariableTPTFilterType::highpass);
-    snNoiseF.setCutoffFrequency (1500.f); snNoiseF.setResonance (0.8f); snNoiseF.reset();
+    snNoiseF.prepare (spec); snNoiseF.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
+    snNoiseF.setCutoffFrequency (2000.f); snNoiseF.setResonance (0.9f); snNoiseF.reset();
+    pulseRng.setSeed (0x9e3779);
     hpf.setCutoffFrequency (20.f);      hpf.setResonance (0.7f);
     lpf.setCutoffFrequency (18000.f);   lpf.setResonance (0.7f);
     bpf.setCutoffFrequency (1000.f);    bpf.setResonance (1.f);
@@ -319,7 +327,11 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     lowCut2.prepare (spec); lowCut2.setType (juce::dsp::StateVariableTPTFilterType::highpass);
     lowCut1.setCutoffFrequency (kLiveCut); lowCut1.setResonance (kLiveQ1);
     lowCut2.setCutoffFrequency (kLiveCut); lowCut2.setResonance (kLiveQ2);
-    lowCut1.reset(); lowCut2.reset(); lowCutFresh = true;
+    lowCutM1.prepare (spec); lowCutM1.setType (juce::dsp::StateVariableTPTFilterType::highpass);
+    lowCutM2.prepare (spec); lowCutM2.setType (juce::dsp::StateVariableTPTFilterType::highpass);
+    lowCutM1.setCutoffFrequency (kLiveCut); lowCutM1.setResonance (kLiveQ1);
+    lowCutM2.setCutoffFrequency (kLiveCut); lowCutM2.setResonance (kLiveQ2);
+    lowCut1.reset(); lowCut2.reset(); lowCutM1.reset(); lowCutM2.reset(); lowCutFresh = true;
     lowCutSm.reset (sr, 0.002);
     lowCutSm.setCurrentAndTargetValue (0.f);
     manualSm.reset (sr, 0.02);
@@ -440,7 +452,7 @@ void SkyliftProcessor::beginBuild (double startPpq, double lenBeats)
     buildStartPpq = startPpq;
     buildLen = juce::jmax (0.25, lenBeats);
     dropLatched = false;
-    liveBar = false;
+    lastBar = false;
     resetKeyDetect();
 }
 
@@ -457,7 +469,7 @@ void SkyliftProcessor::stopBuild()
     autoActive = false;
     autoFrac = 0.0;
     dropPending = false;
-    liveBar = false;
+    lastBar = false;
     stage = 0;
 }
 
@@ -467,7 +479,7 @@ void SkyliftProcessor::cancelBuild()
     autoActive = false;
     autoFrac = 0.0;
     dropPending = false;
-    liveBar = false;
+    lastBar = false;
     stage = 0;
     snT = 10.0;
     gapRemaining = 0;
@@ -485,7 +497,7 @@ void SkyliftProcessor::startDrop (int iType, int gapSamples)
     stutMixSm.setCurrentAndTargetValue (0.f);
     stage = 0;
     snT = 10.0;  // the snare roll stops at the drop
-    liveBar = false;
+    lastBar = false;
     impactActive = false;
     impactIdx = iType;
     gapRemaining = gapSamples;
@@ -622,7 +634,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     {
         lastRepeatMode = rMode;
         stage = 0;
-        liveBar = false;
+        lastBar = false;
         sliceLen = 0;
         lastStutUnit = -1.0;
     }
@@ -705,8 +717,6 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     float filtAmt = 0.f, riserGain = 0.f, sweepFreq = 300.f;
     float revWet = 0.f, echoWet = 0.f, echoFb = 0.3f, width = 1.f, spaceDuck = 1.f;
     float blkMinG = 1.f;
-    snNoiseF.setType (snType == 3 ? juce::dsp::StateVariableTPTFilterType::bandpass
-                                  : juce::dsp::StateVariableTPTFilterType::highpass);
     float blkPeak = 0.f, blkLow = 0.f, blkHigh = 0.f;
     double snUnitBlk = 0.0;
 
@@ -871,16 +881,16 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         }
         const double posBeats = autoActive ? p - buildStartPpq : (double) b * planLen;
         const int planNow = planStep (plan, posBeats);
-        const bool liveNow = autoActive && planNow == 5;
-        liveBar = liveNow;
+        const bool cutNow = autoActive && posBeats >= plan.cut - 1.0e-9;
+        lastBar = cutNow;
 
         // ---- beat repeat, locked to the grid ----
         // It listens to beat one of the build, then holds that single beat to the live bar, cut
         // into 1, 2, 4, then 8 slices per beat (the step plan). Every step starts on a grid line.
         int wantStage = 0;
-        if (repeatOn && (autoActive || b > 1.0e-6f) && ! liveNow && posBeats >= 1.0 - 1.0e-9)
-            wantStage = planMode (rMode) ? juce::jmin (4, planNow)
-                                         : legacyStage (rMode, posBeats / juce::jmax (0.25, plan.live));
+        if (repeatOn && (autoActive || b > 1.0e-6f) && posBeats >= 1.0 - 1.0e-9)
+            wantStage = planMode (rMode) ? planNow
+                                         : legacyStage (rMode, posBeats / juce::jmax (0.25, planLen));
         const int refStage = wantStage > 0 ? wantStage : stage;
         const double stutUnit = refStage > 0 ? beatsFor (rMode, refStage) : 1.0;
         // a grid line falls on this sample if the previous sample was in an earlier slot
@@ -928,7 +938,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         // 32 samples before that line the live track fades out, so the hand-over has no click and
         // the hit on beat 2 is never heard.
         float liveIn = 1.f;
-        if (autoActive && stage == 0 && repeatOn && repeatAmt >= 0.999f && ! liveNow)
+        if (autoActive && stage == 0 && repeatOn && repeatAmt >= 0.999f)
         {
             const double toEntry = buildStartPpq + 1.0 - p;
             if (toEntry > 0.0 && toEntry <= 32.0 * pps)
@@ -966,59 +976,39 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 x[c] = in[c] * liveIn;
         }
 
-        // ---- snare roll: hits on the grid that speed up, get louder and rise in pitch ----
-        float snOut = 0.f;
+        // ---- pulse: one noise burst per repeat slice (1, 2, 4, then 8 per beat, on the same
+        // lines as the repeat steps), getting louder and brighter as the build rises ----
+        float snOut[kMaxCh] = { 0.f, 0.f };
         if (snType > 0)
         {
-            // never on the landing sample itself: the roll stops for the drop, no stray hit on its 1
+            // never on the landing sample itself: the pulse stops for the drop, no stray hit on its 1
             const bool on = (autoActive || b > 1.0e-6f) && gapRemaining == 0 && releaseB <= 0.f
                             && landSample.load (std::memory_order_relaxed) != sampleIdx;
-            // One hit per repeat slice: 1, 2, 4, then 8 per beat, on the same lines as the repeat
-            // steps (the step plan), and 8 per beat through the live bar.
-            const double unit = beatsFor (1, juce::jmin (4, planNow));
+            const double unit = beatsFor (1, planNow);
             bool hit = false;
             snUnitBlk = on ? unit : 0.0;
             if (on)
-            {
-                // every roll type hits exactly on the host grid (lines counted from the bar start)
                 hit = gridIdx (p, unit) != gridIdx (pPrev, unit);
-            }
-            snWasOn = on;
 
-            const auto& sd = kSnare[snType];
+            const auto& pd = kPulse[snType];
             if (hit)
             {
                 snT = 0.0;
-                snPhase = 0.0;
-                snVel = 0.3f + 0.7f * std::pow (b, 1.3f);           // crescendo
-                snF0 = sd.f0 * (1.f + sd.fRise * b);                  // pitch rises with the build
-                // decay fast enough that each hit has room before the next one
-                snDecay = juce::jmax (sd.noiseRate, (float) (3.5 / (unit * spb / sr)));
+                snVel = 0.35f + 0.65f * std::pow (b, 1.3f);                      // crescendo
+                snDecay = (float) (5.0 / (pd.gate * unit * spb / sr));          // gone by the next one
                 snareHitLog[snareHits.load() % 256] = sampleIdx;
                 snareHits.fetch_add (1);
             }
-
             if (snT < 1.0)
             {
                 const float t = (float) snT;
-                const float attack = juce::jmin (1.f, t * (float) sr / 24.f);
-                float body = 0.f;
-                if (sd.tone > 0.f)
-                {
-                    snPhase += twoPi * (double) (snF0 * (1.f + 0.5f * std::exp (-t * 80.f))) / sr;
-                    body = std::sin ((float) snPhase) * std::exp (-t * juce::jmax (sd.bodyRate, snDecay * 1.5f)) * sd.tone;
-                }
-                float nEnv = std::exp (-t * snDecay);
-                if (snType == 3) // clap: three quick bursts, then the tail
-                {
-                    float e = 0.f;
-                    for (float tk : { 0.f, 0.006f, 0.012f })
-                        if (t >= tk) e = juce::jmax (e, std::exp (-(t - tk) * 220.f));
-                    nEnv = juce::jmax (e, t >= 0.012f ? 0.7f * std::exp (-(t - 0.012f) * snDecay) : 0.f);
-                }
-                const float nz = snNoiseF.processSample (0, rng.nextFloat() * 2.f - 1.f) * nEnv * sd.noise;
-                snOut = (body + nz) * snVel * snareAmt * 0.55f * attack;
+                const float env = juce::jmin (1.f, t * (float) sr / 32.f) * std::exp (-t * snDecay) * snVel * snareAmt * pd.level;
+                const float nM = pulseRng.nextFloat() * 2.f - 1.f, nS = pulseRng.nextFloat() * 2.f - 1.f;
+                const float nl = nM + pd.width * nS, nr = nM - pd.width * nS;
+                snOut[0] = snNoiseF.processSample (0, numCh > 1 ? nl : nM) * env;
+                if (numCh > 1) snOut[1] = snNoiseF.processSample (1, nr) * env;
                 snT += 1.0 / sr;
+                if (env < 1.0e-5f && t > 0.01f) snT = 10.0; // finished
             }
         }
 
@@ -1058,7 +1048,10 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             sweepFreq = sw.sineLo * std::pow (sw.sineHi / sw.sineLo, bs);
 
             if (snType > 0)
-                snNoiseF.setCutoffFrequency (juce::jmin (kSnare[snType].cut0 + kSnare[snType].cutRise * b, maxF));
+            {
+                snNoiseF.setCutoffFrequency (juce::jmin (kPulse[snType].lo * std::pow (kPulse[snType].hi / kPulse[snType].lo, b), maxF));
+                snNoiseF.setResonance (kPulse[snType].q);
+            }
 
             // Space grows with the build: more reverb / echo, narrower stereo
             const float sp = spaceAmt * std::pow (bs, 1.5f);
@@ -1101,6 +1094,19 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             music[c] = y + punch[c];
             out[c] = noise + tones; // the snare is added after the space (below)
         }
+
+        // ---- last bar: nothing below 300 Hz (24 dB/octave), faded in over 2 ms on its line and out
+        // over 2 ms at the drop. The music is cut here, before the level makeup, so the repeat is
+        // turned up to stay in the mix; everything else is cut again after the space (below). ----
+        lowCutSm.setTargetValue (cutNow ? 1.f : 0.f);
+        const float lc = lowCutSm.getNextValue();
+        const bool lcRun = lc > 0.f || lowCutSm.isSmoothing();
+        if (lcRun)
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float h = lowCutM2.processSample (c, lowCutM1.processSample (c, music[c]));
+                music[c] += (h - music[c]) * lc;
+            }
 
         // ---- level makeup: if the rising filter takes the music more than 6 dB under the dry track,
         // it is turned up (by up to 6 dB). Only the build's own sound is turned up: the dry track is
@@ -1170,29 +1176,27 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             }
         }
 
-        // ---- the live bar: nothing below 300 Hz (24 dB/octave), faded in over 2 ms on its first
-        // line and out over 2 ms on the drop. The snare is added after this (it sits above 300 Hz). ----
-        lowCutSm.setTargetValue (liveNow ? 1.f : 0.f);
+        // ---- last bar, everything else (swoosh, space): nothing below 300 Hz. The pulse is added
+        // after this (it sits far above 300 Hz). ----
+        if (lcRun)
         {
-            const float lc = lowCutSm.getNextValue();
-            if (lc > 0.f || lowCutSm.isSmoothing())
-                for (int c = 0; c < numCh; ++c)
-                {
-                    const float h = lowCut2.processSample (c, lowCut1.processSample (c, out[c]));
-                    out[c] += (h - out[c]) * lc;
-                }
-            else if (! lowCutFresh)
+            for (int c = 0; c < numCh; ++c)
             {
-                lowCut1.reset(); lowCut2.reset();
-                lowCutFresh = true;
+                const float h = lowCut2.processSample (c, lowCut1.processSample (c, out[c]));
+                out[c] += (h - out[c]) * lc;
             }
-            if (lc > 0.f) lowCutFresh = false;
+            lowCutFresh = false;
+        }
+        else if (! lowCutFresh)
+        {
+            lowCut1.reset(); lowCut2.reset(); lowCutM1.reset(); lowCutM2.reset();
+            lowCutFresh = true;
         }
 
-        // ---- snare roll, dry: added after the echo and reverb, so no repeat of a hit ever lands off
-        // the grid (a dotted-8th echo of the roll sounded like snares out of time) ----
+        // ---- pulse, dry: added after the echo and reverb, so no repeat of a burst ever lands off
+        // the grid ----
         for (int c = 0; c < numCh; ++c)
-            out[c] += snOut;
+            out[c] += snOut[c];
 
         // ---- drop: silent gap, then the impact ----
         if (gapRemaining > 0)
@@ -1312,7 +1316,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     repeatStage.store (stage);
     repeatUnitNow.store (stage > 0 ? (float) beatsFor (rMode, stage) : 0.f);
     snareUnitNow.store ((float) snUnitBlk);
-    liveBarOn.store (liveBar);
+    lastBarOn.store (lastBar);
 
     // status for the display
     int st = 0;

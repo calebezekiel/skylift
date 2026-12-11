@@ -58,7 +58,7 @@ public:
     std::atomic<bool>  autoDriving { false }; // true while Auto Build (or its drop cut) sets the build level
     std::atomic<int>   snareHits { 0 };      // increments on every snare-roll hit (for tests and visuals)
     std::atomic<int>   repeatStage { 0 };    // current beat-repeat step, 0 = not repeating
-    std::atomic<bool>  liveBarOn { false }; // true while the live bar plays (the loop itself, nothing below 300 Hz)
+    std::atomic<bool>  lastBarOn { false }; // true in the last bar of a Lift build (nothing below 300 Hz)
     std::atomic<float> snareUnitNow { 0.f }; // beats between snare hits at the end of the last block (0 = none)
     std::atomic<float> repeatUnitNow { 0.f }; // beats per repeat slice at the end of the last block (0 = none)
     std::atomic<int>   songRoot { -1 };      // root note heard in the last build (0 = C .. 11 = B), -1 = not sure
@@ -90,8 +90,8 @@ private:
     int sliceLen = 0, stage = 0, lastRepeatMode = -1;
     double stutPos = 0.0; // read position in the loop slice (fractional, so the loop can pitch up)
     int captureLen = 0; // length of the phrase grabbed when the repeats started
-    bool liveBar = false; // the last bar of a Lift build: the loop itself, nothing below 300 Hz
-    juce::dsp::StateVariableTPTFilter<float> lowCut1, lowCut2; // 300 Hz, 24 dB/octave, for the live bar
+    bool lastBar = false; // in the last bar of a Lift build: nothing below 300 Hz
+    juce::dsp::StateVariableTPTFilter<float> lowCut1, lowCut2, lowCutM1, lowCutM2; // 300 Hz, 24 dB/octave, for the live bar
     juce::SmoothedValue<float> lowCutSm;
     bool lowCutFresh = true;
     juce::dsp::StateVariableTPTFilter<float> punchHp; // for the part of the repeat that skips the filter
@@ -102,7 +102,7 @@ private:
     juce::dsp::StateVariableTPTFilter<float> hpf, lpf, bpf, noiseF;
 
     juce::SmoothedValue<float> manualSm, stutMixSm;
-    juce::Random rng;
+    juce::Random rng, pulseRng;
 
     // Auto-build / drop state
     double autoFrac = 0.0;

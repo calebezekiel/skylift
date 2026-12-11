@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "SNARE ROLL", "SWOOSH", "IMPACT", "SPACE" };
+    const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "PULSE", "SWOOSH", "IMPACT", "SPACE" };
     const char* kStateNames[5] = { "IDLE", "ARMED: WAITING FOR THE BAR", "BUILDING", "AT PEAK", "DROPPING ON THE NEXT LINE" };
 
     void fillCombo (juce::AudioProcessorValueTreeState& v, const char* id, juce::ComboBox& box)
