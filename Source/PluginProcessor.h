@@ -58,7 +58,9 @@ public:
     std::atomic<bool>  autoDriving { false }; // true while Auto Build (or its drop cut) sets the build level
     std::atomic<int>   snareHits { 0 };      // increments on every snare-roll hit (for tests and visuals)
     std::atomic<int>   repeatStage { 0 };    // current beat-repeat step, 0 = not repeating
-    std::atomic<bool>  finalPhraseOn { false }; // true while the final normal-speed phrase plays
+    std::atomic<bool>  liveBarOn { false }; // true while the live bar plays (the loop itself, nothing below 300 Hz)
+    std::atomic<float> snareUnitNow { 0.f }; // beats between snare hits at the end of the last block (0 = none)
+    std::atomic<float> repeatUnitNow { 0.f }; // beats per repeat slice at the end of the last block (0 = none)
     std::atomic<int>   songRoot { -1 };      // root note heard in the last build (0 = C .. 11 = B), -1 = not sure
 
 private:
@@ -67,6 +69,8 @@ private:
     void applyPreset (int index);
 
     static constexpr int kMaxCh = 2;
+    enum { P_build, P_filter, P_repeat, P_riser, P_impact, P_fType, P_rMode, P_sType, P_iType, P_curve, P_snap, P_autoBars, P_autoStart, P_drop, P_snType, P_snare, P_spType, P_space, kNumParams };
+    std::atomic<float>* prm[kNumParams] {};
 
     double sr = 44100.0;
     int appliedPreset = 1;
@@ -77,6 +81,8 @@ private:
     double lastSnapUnit = -1.0, lastStutUnit = -1.0;
     bool havePrev = false;
     double expectedPpq = 0.0;
+    double lastSampleP = 0.0; // beat position of the last sample processed
+    bool havePrevSample = false;
 
     // Beat repeat: rolling history of the dry input + a frozen loop slice
     std::vector<float> hist[kMaxCh], stut[kMaxCh];
@@ -84,7 +90,10 @@ private:
     int sliceLen = 0, stage = 0, lastRepeatMode = -1;
     double stutPos = 0.0; // read position in the loop slice (fractional, so the loop can pitch up)
     int captureLen = 0; // length of the phrase grabbed when the repeats started
-    bool finalPhrase = false; // the last phrase of the build: the grabbed phrase at normal speed
+    bool liveBar = false; // the last bar of a Lift build: the loop itself, nothing below 300 Hz
+    juce::dsp::StateVariableTPTFilter<float> lowCut1, lowCut2; // 300 Hz, 24 dB/octave, for the live bar
+    juce::SmoothedValue<float> lowCutSm;
+    bool lowCutFresh = true;
     juce::dsp::StateVariableTPTFilter<float> punchHp; // for the part of the repeat that skips the filter
 
     bool autoDropGap = false; // the drop cut that Auto Build fired is in progress (meter shows 100%)

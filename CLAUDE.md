@@ -17,16 +17,16 @@ Skylift is a JUCE 8 audio plugin (EDM build-up effect: filter rise, beat repeat,
 
 The Mac package is unsigned: tell the user to right-click it and choose Open.
 
-## Pushing from this Mac (no git here)
+## Building and pushing from this Mac
 
-This Mac has no Command Line Tools, so `git` does not work. Use the official `gh` release zip (verify its sha256), log in once with `gh auth login -w` (the login is kept in the keychain), then push with `GH=/path/to/gh tools/push-via-api.sh calebezekiel/skylift "message"`. The repo is private `calebezekiel/skylift`.
+Since 2026-12-10 this Mac has the Command Line Tools (git, clang). CMake 4.5.1 and gh 2.107.0 (official release archives, sha256 checked) are in `~/.local/skylift-tools/`; gh is logged in (keychain). Local build of the check: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DSKYLIFT_CHECK=ON && cmake --build build --target SkyliftCheck -j 16` (a full check run takes a while; pass a section list for quick runs). The project folder is a local git repo (branch `safety/pre-audit-2026-12-10` = state before the repair). Pushing to GitHub still goes through `GH=~/.local/skylift-tools/gh_2.107.0_macOS_amd64/bin/gh tools/push-via-api.sh calebezekiel/skylift "message"`. The repo is private `calebezekiel/skylift`.
 
 ## Layout
 
 - `Source/PluginProcessor.*`: parameters, DSP, host-beat-grid timing, quantized Lift (auto build) and Drop.
 - `Source/PluginEditor.*`: the interface (960x640 design, scales by width; static parts cached in bgCache), logo, color menu, window-size menu.
 - `Source/PortalView.h`: the sparkle field. `Source/SkyliftLookAndFeel.h`: knobs, buttons, dropdowns.
-- `Source/Themes.h`: 14 color schemes (generated data). `Source/Presets.h`: the 60 presets.
+- `Source/Themes.h`: 14 color schemes (generated data). `Source/Presets.h`: the 100 presets.
 - `tests/SkyliftCheck.cpp`: headless check run by the `check` job. It plays every preset through a test loop, checks timing (repeat and snare start on the first beat, drop on the bar; ON THE GRID: every sharp hit in the real output of every preset is on a straight 1/32 line; SNARE DRY: the roll is never echoed or reverbed and every hit is on a straight 1/32 line), levels and NaNs, and uploads `Skylift-Check` and runs it twice (results.txt must match). It also covers every preset at every length, 4 sample rates x 8 block sizes x 6 tempos x 3 meters, host events mid-build (second press, preset change, bypass, stop, loop, jump), and renders every preset at 2 and 4 bars (Skylift-Renders artifact). Skylift-Check holds report.txt, results.txt and the interface PNGs. pluginval (strictness 10) runs on the Mac AU/VST3 and Windows VST3 in the pluginval-* jobs. Read report.txt after every change to the DSP or presets.
 - The Mac job runs on `macos-15-intel` because the arm64 `macos-latest` pool repeatedly failed to pick up jobs. It builds for Intel Macs only (x86_64), as the owner needs.
 - Plugin IDs (must not change once users have projects): manufacturer `Sklb`, plugin `Skl1`.
@@ -36,6 +36,14 @@ This Mac has no Command Line Tools, so `git` does not work. Use the official `gh
 - Idle must stay a true bypass: output == input delayed by the reported latency, bit for bit. The `check` job tests this (TRANSPARENCY line in report.txt).
 - Output must never exceed -0.3 dBFS while active (lookahead limiter in the output stage). The check fails any preset that does, on a normal and a loud master.
 - Keep CPU low: idle skips all effect processing; only run the parts the current settings use.
+
+## Build structure (the owner's spec, 2026-12-10)
+
+- A Lift build holds beat one: it hears beat one, then repeats only that beat, cut 1 -> 2 -> 4 -> 8 slices per beat (the step plan, `makePlan` in PluginProcessor.cpp). Presets use repeat style 1 (Accelerating) or 6 (Late burst) only.
+- The snare roll plays exactly one hit per repeat slice (1, 2, 4, 8 per beat, starting on the downbeat), on the same lines as the repeat steps, and 8 per beat through the live bar.
+- The last bar (the last beat of a 1-bar build) is the LIVE BAR: the loop itself at normal speed, nothing below 300 Hz (24 dB/oct), then the impact on the 1. No silence gap.
+- The impact boom tunes itself to the song's root (auto-detect only, by the owner's choice).
+- The check encodes this spec independently (`specPlan` in tests/SkyliftCheck.cpp): exact snare pattern, lockstep, BEAT ONE + LIVE BAR, 1 ms onset tolerance. Local runs: `build/SkyliftCheck_artefacts/Release/SkyliftCheck out "presets,onsets,beatone"` (second argument picks sections).
 
 ## Timing rules
 
