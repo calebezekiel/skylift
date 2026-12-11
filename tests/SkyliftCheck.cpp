@@ -4,7 +4,7 @@
 // in the first bar, and checks that:
 //   - the build starts on the next bar line and drops by itself exactly where it ends
 //   - the beat repeat starts on the first beat of the build (presets that use one)
-//   - the snare roll starts on the build's first beat and speeds up
+//   - the beat repeat starts on beat 2 of the build and speeds up 1/4, 1/8, 1/16, 1/32
 //   - the output never clips past the limiter and never goes NaN / infinite
 // It also writes WAV previews of the first 15 presets and a screenshot of the interface mid-build.
 // Exit code 0 = every check passed.
@@ -182,29 +182,31 @@ namespace
     const int kBarsFor[6] = { 1, 2, 4, 8, 16, 32 };
 
     // ---- THE SPEC of a Lift build, written out here independently of the plugin ----
-    // A build of `len` beats hears beat one, then holds it to the drop, cut into 1/4, 1/8, 1/16,
-    // then 1/32 notes, each for exactly a quarter of the build (rounded down to a bar, beat, half
-    // or quarter beat: the largest that fits in a quarter of the build). The pulse plays one burst
-    // per step unit, from the build's first beat to the drop. The last bar (the last beat of a
-    // 1-bar build) has nothing below 300 Hz.
+    // (the owner's reference, 2026-12-11: an 8-bar build is 4 bars of 1/4 repeats, 2 of 1/8, 1 of
+    // 1/16, 1 of 1/32.) A build of `len` beats hears beat one, then holds it to the drop, cut into
+    // 1/4 notes for the first half, 1/8 for the next quarter, 1/16 and 1/32 for an eighth each
+    // (rounded down to a bar, beat, half or quarter beat: the largest that fits in an eighth of the
+    // build). The repeat's first slice is beat 2. The last bar (the last beat of a 1-bar build) has
+    // nothing below 300 Hz.
     struct SpecPlan { double s2, s3, s4, cut, len; };
     SpecPlan specPlan (int /*rep*/, double len, double barBeats)
     {
         double g = 0.25;
-        for (double c : { barBeats, 1.0, 0.5, 0.25 }) if (len / 4.0 >= c - 1.0e-9) { g = c; break; }
+        for (double c : { barBeats, 1.0, 0.5, 0.25 }) if (len / 8.0 >= c - 1.0e-9) { g = c; break; }
         auto fl = [g] (double x) { return std::floor (x / g + 1.0e-9) * g; };
         const double lastBar = len >= 2.0 * barBeats - 1.0e-9 ? barBeats : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
-        return { fl (len * 0.25), fl (len * 0.5), fl (len * 0.75), len - lastBar, len };
+        return { fl (len * 0.5), fl (len * 0.75), fl (len * 0.875), len - lastBar, len };
     }
-    // every beat (relative to the build start) where the snare must hit
-    std::vector<double> specSnareLines (const SpecPlan& sp)
+    // every beat (relative to the build start) where a repeat slice must start: beat one is heard,
+    // then slices from beat 2 (1, 2, 4, then 8 per beat on the step plan) to the drop
+    std::vector<double> specSliceLines (const SpecPlan& sp)
     {
         std::vector<double> v;
         const double bounds[5] = { 0.0, sp.s2, sp.s3, sp.s4, sp.len };
         const double units[4] = { 1.0, 0.5, 0.25, 0.125 };
         for (int k = 0; k < 4; ++k)
             for (double t = bounds[k]; t < bounds[k + 1] - 1.0e-9; t += units[k])
-                v.push_back (t);
+                if (t >= 1.0 - 1.0e-9) v.push_back (t);
         return v;
     }
     double specUnitAt (const SpecPlan& sp, double pos)
@@ -268,19 +270,18 @@ namespace
         juce::AudioBuffer<float> buf (2, kBlock);
         juce::MidiBuffer midi;
         bool pressed = false;
-        int drops0 = proc->dropCount.load(), snares0 = proc->snareHits.load();
-        double firstStage = -1.0, firstSnare = -1.0, dropAt = -1.0;
+        int drops0 = proc->dropCount.load();
+        double firstStage = -1.0, dropAt = -1.0;
         float peak = 0.f, maxShown = 0.f, dryPeak = 0.f, buildPeak = 0.f;
         float minGain = 1.f;
         double cpuSeconds = 0.0;
         bool bad = false;
-        std::vector<double> snareTimes;
         const bool hasRepeat = pr.rep != 0 && pr.rAmt > 0.f;
-        const bool lockstep = hasRepeat && (pr.rep == 1 || pr.rep == 6 || pr.rep == 7) && pr.snare != 0 && pr.snAmt > 0.f;
+        const bool planRepeat = hasRepeat && (pr.rep == 1 || pr.rep == 6 || pr.rep == 7);
         const SpecPlan sp = specPlan (pr.rep, bars * 4.0, 4.0);
         const double finalStart = startPpq + sp.cut;                   // the last bar (no lows)
         double firstFinal = -1.0, dryEnergy = 0.0, lateEnergy = 0.0;
-        int stepMismatch = 0, lockMismatch = 0, liveRepeatBlocks = 0;
+        int stepMismatch = 0, liveRepeatBlocks = 0;
         juce::String firstMismatch;
         Filter4 lowIn (false, 120.0, kRate), lowOut (false, 120.0, kRate);
         double liveLowIn = 0.0, liveLowOut = 0.0;
@@ -323,9 +324,22 @@ namespace
             if (head.ppq < startPpq)
                 for (int s = 0; s < n; ++s) { dryEnergy += buf.getSample (0, s) * buf.getSample (0, s); ++dryN; }
             const bool lateWindow = head.ppq >= juce::jmin (startPpq + 0.75 * sp.len, finalStart - 4.0) && (pos + n) / kSpb <= finalStart; // (the last bar is cut below 300 Hz on purpose)
-            const bool hitWindow = head.ppq >= dropPpq - 1.0e-6 && head.ppq < dropPpq + 0.5;
-            auto bright = [&] { double e = 0.0; for (int c = 0; c < 2; ++c) for (int s = 1; s < n; ++s) { const double d = buf.getSample (c, s) - buf.getSample (c, s - 1); e += d * d; } return e; };
-            if (hitWindow) hitIn += bright();
+            // bright energy in the half beat from the drop, sample-exact (the output is compared
+            // after the plugin's latency, so the click on the 1 is always inside the window)
+            auto bright = [&] (juce::int64 offset)
+            {
+                double e = 0.0;
+                for (int c = 0; c < 2; ++c)
+                    for (int s = 1; s < n; ++s)
+                    {
+                        const double bp = (double) (pos + s - offset) / kSpb;
+                        if (bp < dropPpq - 1.0e-9 || bp >= dropPpq + 0.5) continue;
+                        const double d = buf.getSample (c, s) - buf.getSample (c, s - 1);
+                        e += d * d;
+                    }
+                return e;
+            };
+            hitIn += bright (0);
             addWin (wIn, pos);
             for (int s = 0; s < n; ++s)
             {
@@ -342,7 +356,7 @@ namespace
             }
             const auto t0 = juce::Time::getHighResolutionTicks();
             proc->processBlock (buf, midi);
-            if (hitWindow) hitOut += bright();
+            hitOut += bright (lat);
             addWin (wOut, pos - lat);
             for (int s = 0; s < n; ++s)
             {
@@ -350,20 +364,19 @@ namespace
                 const double bp = (pos + s - lat) / kSpb;
                 if (bp >= finalStart + 0.125 && bp < dropPpq) liveLowOut += lo * lo;
             }
-            // lockstep: the snare's step and the repeat's step (both at the block's last sample)
+            // the repeat's step (at the block's last sample) must be the spec's step: 1/4, 1/8, 1/16, 1/32
             {
                 const double at = (pos + n - 1) / kSpb - startPpq;
-                const float su = proc->snareUnitNow.load(), ru = proc->repeatUnitNow.load();
-                if (at >= 0.0 && at < dropPpq - startPpq - 1.0e-9 && pr.snare != 0 && pr.snAmt > 0.f)
+                const float ru = proc->repeatUnitNow.load();
+                if (planRepeat && at >= 1.0 && at < dropPpq - startPpq - 1.0e-9)
                 {
                     const double want = specUnitAt (sp, at);
-                    if (std::abs (su - want) > 1.0e-6)
+                    if (std::abs (ru - want) > 1.0e-6)
                     {
-                        if (stepMismatch++ == 0) firstMismatch = "snare at 1/" + juce::String (4.0 / su, 0) + " instead of 1/"
+                        if (stepMismatch++ == 0) firstMismatch = "repeat at 1/" + juce::String (ru > 0.f ? 4.0 / ru : 0.0, 0) + " instead of 1/"
                                                                  + juce::String (4.0 / want, 0) + " at beat " + juce::String (at, 3);
                     }
                 }
-                if (lockstep && su > 0.f && ru > 0.f && std::abs (su - ru) > 1.0e-6) ++lockMismatch;
                 // the repeat must stay in the mix from its first slice (beat 2) to the drop
                 if (hasRepeat && (pos / kSpb) - startPpq > 1.0 + 1.0e-9 && at < dropPpq - startPpq - 1.0e-9 && proc->repeatStage.load() == 0) ++liveRepeatBlocks;
             }
@@ -392,13 +405,6 @@ namespace
             {
                 for (int s = 0; s < n; ++s) { lateEnergy += buf.getSample (0, s) * buf.getSample (0, s); ++lateN; }
                 stageLate = proc->repeatStage.load();
-            }
-            const int sh = proc->snareHits.load();
-            if (sh != snares0)
-            {
-                if (firstSnare < 0) firstSnare = head.ppq;
-                for (int k = snares0; k < sh; ++k) snareTimes.push_back (head.ppq);
-                snares0 = sh;
             }
             if (dropAt < 0 && proc->dropCount.load() != drops0) dropAt = head.ppq;
             if (dropAt < 0) maxShown = std::max (maxShown, proc->buildLevel.load());
@@ -476,28 +482,7 @@ namespace
             }
             res.notes << "low cut from bar " << juce::String (firstFinal / 4.0 + 1.0, 2) << ", lows " << juce::String (lowDb, 0) << " dB; ";
         }
-        if (stepMismatch > 0) res.fail ("snare not on the step plan in " + juce::String (stepMismatch) + " blocks (" + firstMismatch + ")");
-        if (lockMismatch > 0) res.fail ("snare and repeat out of lockstep in " + juce::String (lockMismatch) + " blocks");
-
-        if (pr.snare != 0 && pr.snAmt > 0.f)
-        {
-            if (firstSnare < 0) res.fail ("snare never hit");
-            else if (std::abs (firstSnare - startPpq) > blockBeats)
-                res.fail ("first snare at beat " + juce::String (firstSnare, 2));
-            // it must speed up: more hits in the last quarter of the build than in the first quarter
-            if (stopAtFraction > 1.0)
-            {
-                int early = 0, late = 0;
-                const double len = dropPpq - startPpq;
-                for (double t : snareTimes)
-                {
-                    if (t < startPpq + len * 0.25) ++early;
-                    else if (t >= startPpq + len * 0.75 && t < dropPpq) ++late;
-                }
-                if (late <= early) res.fail ("snare does not speed up (" + juce::String (early) + " vs " + juce::String (late) + ")");
-                res.notes << "snare hits " << (int) snareTimes.size() << " (first quarter " << early << ", last quarter " << late << "); ";
-            }
-        }
+        if (stepMismatch > 0) res.fail ("repeat not on the step plan in " + juce::String (stepMismatch) + " blocks (" + firstMismatch + ")");
 
         res.notes << "dry peak " << juce::String (dryPeak, 2) << ", build peak " << juce::String (buildPeak, 2)
                   << " (" << juce::String (juce::Decibels::gainToDecibels (buildPeak / juce::jmax (1.0e-6f, dryPeak)), 1) << " dB)"
@@ -686,6 +671,7 @@ namespace
                 proc.setPlayConfigDetails (2, 2, kRate, kBlock);
                 proc.prepareToPlay (kRate, kBlock);
                 proc.apvts.getParameter ("space")->setValueNotifyingHost (0.f); // no build reverb tail over the measurement
+                setChoice (proc, "autoBars", 2.f); // a 4-bar build, as dropPpq above expects
                 auto* it = proc.apvts.getParameter ("iType");
                 it->setValueNotifyingHost (it->convertTo0to1 ((float) imp));
 
@@ -834,7 +820,7 @@ namespace
     // position, then checks:
     //   - the build lands exactly on the sample of the 1 after the build (or, after LIFT pressed
     //     again / stop / jump past the end, never lands); the impact (when the preset has one) is there
-    //   - every snare hit is on the host grid (the first sample at or after a straight 1/32 line),
+    //   - every repeat slice starts on the host grid (the first sample at or after a straight 1/32 line),
     //     inside the build, and the roll starts on the build's first sample
     //   - no 1/16 note of the build (and the bar after) is more than 12 dB below the dry track
     //   - never above -0.3 dBFS, at most 6 dB of limiting, no NaN / inf
@@ -877,7 +863,7 @@ namespace
         bool ok = true;
         juce::String why;
         double maxLimitDb = 0.0, quietest = 1.0e9;
-        int snareHits = 0;
+        int slices = 0;
         juce::AudioBuffer<float> audio;  // for renders
         void fail (const juce::String& s) { if (ok) why = s; else if (why.length() < 300) why << "; " << s; ok = false; }
     };
@@ -1007,8 +993,8 @@ namespace
                 outL.push_back (buf.getSample (0, s));
                 outR.push_back (buf.getSample (1, s));
             }
-            const int h = proc.snareHits.load();
-            for (; hitsSeen < h; ++hitsSeen) hits.push_back (proc.snareHitLog[hitsSeen % 256]);
+            const int h = proc.sliceCount.load();
+            for (; hitsSeen < h; ++hitsSeen) hits.push_back (proc.sliceLog[hitsSeen % 256]);
 
             pos += n;
             ppq += n * pps;
@@ -1070,15 +1056,16 @@ namespace
         for (const auto& r : bypassRanges)
             if (diffMax (r.first, r.second) != 0.f) { res.fail ("host bypass is not the dry track in time"); break; }
 
-        // ---- snare: every hit on the grid, inside the build, the roll starting on its first sample ----
+        // ---- beat repeat: every slice starts on the grid, inside the build, the first on beat 2 ----
         const auto& pr0 = kPresets[sc.preset];
-        res.snareHits = (int) hits.size();
+        const bool hasRep = pr0.rep != 0 && pr0.rAmt > 0.f;
+        res.slices = (int) hits.size();
         bool firstChecked = false;
         for (juce::int64 hs : hits)
         {
-            if (hs < 0 || hs >= total) { res.fail ("snare hit outside the run"); break; }
+            if (hs < 0 || hs >= total) { res.fail ("repeat slice outside the run"); break; }
             const double hp = ppqS[(size_t) hs];
-            if (std::isnan (hp)) { res.fail ("snare hit while the transport was stopped"); break; }
+            if (std::isnan (hp)) { res.fail ("repeat slice while the transport was stopped"); break; }
             const double ppsH = (hs + 1 < total && ! std::isnan (ppqS[(size_t) hs + 1])) ? ppqS[(size_t) hs + 1] - hp
                                                                                           : bpm / 60.0 / sc.sr;
             auto onGrid = [&] (double u)
@@ -1087,43 +1074,43 @@ namespace
                 return d >= -1.0e-7 && d <= std::abs (ppsH) * 1.0001 + 1.0e-9;
             };
             if (! onGrid (0.125))
-            { res.fail ("snare hit off the grid at beat " + juce::String (hp, 5)); break; }
+            { res.fail ("repeat slice off the grid at beat " + juce::String (hp, 5)); break; }
             const double endPpq = expectLand ? land : (eventPpq >= 0.0 ? eventPpq : land);
             if (hp < start - 1.0e-6 || (hp > endPpq + 1.0e-6 && ! jumpDone))
-            { res.fail ("snare hit outside the build at beat " + juce::String (hp, 4)); break; }
+            { res.fail ("repeat slice outside the build at beat " + juce::String (hp, 4)); break; }
             if (! firstChecked)
             {
                 firstChecked = true;
-                if (! retro && pr0.snare != 0 && pr0.snAmt > 0.f && ! (hp >= start - 1.0e-9 && hp - start <= std::abs (ppsH) * 1.0001))
-                    res.fail ("snare roll did not start on the build's first sample (first hit at beat " + juce::String (hp, 4) + ")");
+                if (! retro && hasRep && ! (hp >= start + 1.0 - 1.0e-9 && hp - (start + 1.0) <= std::abs (ppsH) * 1.0001))
+                    res.fail ("repeat did not start on beat 2 of the build (first slice at beat " + juce::String (hp - start, 4) + ")");
             }
         }
-        if (pr0.snare != 0 && pr0.snAmt > 0.f && expectLand && hits.empty())
-            res.fail ("snare never played");
+        if (hasRep && expectLand && hits.empty())
+            res.fail ("repeat never played");
 
-        // ---- the snare pattern is exactly the spec: 1, 2, 4, 8 hits per beat on the step plan
-        // (the same steps as the beat repeat), 8 per beat through the live bar, nothing else ----
+        // ---- the repeat pattern is exactly the spec: 1, 2, 4, 8 slices per beat on the step plan,
+        // from beat 2 to the drop, nothing else ----
         const SpecPlan sp = specPlan (pr0.rep, len, barBeats);
         const bool cleanRun = expectLand && ! retro && ! jumpDone && sc.presetFrac < 0.0 && sc.bypassFrac < 0.0;
-        if (cleanRun && pr0.snare != 0 && pr0.snAmt > 0.f && ! hits.empty())
+        if (cleanRun && hasRep && ! hits.empty())
         {
-            const auto lines = specSnareLines (sp);
+            const auto lines = specSliceLines (sp);
             size_t hi = 0; int matched = 0;
             juce::String firstBad;
             for (double l : lines)
             {
                 const double want = start + l;
-                while (hi < hits.size() && ppqS[(size_t) hits[hi]] < want - 1.0e-7) { if (firstBad.isEmpty()) firstBad = "extra hit at beat " + juce::String (ppqS[(size_t) hits[hi]] - start, 4); ++hi; }
+                while (hi < hits.size() && ppqS[(size_t) hits[hi]] < want - 1.0e-7) { if (firstBad.isEmpty()) firstBad = "extra slice at beat " + juce::String (ppqS[(size_t) hits[hi]] - start, 4); ++hi; }
                 if (hi < hits.size())
                 {
                     const double hp = ppqS[(size_t) hits[hi]];
                     if (hp <= want + bpm / 60.0 / sc.sr * 1.0001 + 1.0e-9) { ++matched; ++hi; continue; }
                 }
-                if (firstBad.isEmpty()) firstBad = "missing hit at beat " + juce::String (l, 4);
+                if (firstBad.isEmpty()) firstBad = "missing slice at beat " + juce::String (l, 4);
             }
             if (matched != (int) lines.size() || hits.size() != lines.size())
-                res.fail ("pulse pattern is not 1/4-1/8-1/16-1/32 on the steps: " + juce::String (matched) + "/" + juce::String ((int) lines.size())
-                          + " hits where expected, " + juce::String ((int) hits.size()) + " played (" + firstBad + ")");
+                res.fail ("repeat pattern is not 1/4-1/8-1/16-1/32 on the steps: " + juce::String (matched) + "/" + juce::String ((int) lines.size())
+                          + " slices where expected, " + juce::String ((int) hits.size()) + " played (" + firstBad + ")");
         }
 
         // ---- dropouts: every 1/16 note from the start of the build to a bar after the landing ----
@@ -1131,6 +1118,7 @@ namespace
             const double endPpq = (expectLand ? land : (eventPpq >= 0.0 ? eventPpq : land)) + barBeats;
             const int nWin = std::max (1, (int) std::ceil ((endPpq - start) * 4.0));
             std::vector<double> wIn ((size_t) nWin, 0.0), wOut ((size_t) nWin, 0.0);
+            std::vector<int> wN ((size_t) nWin, 0); // playing samples in each 1/16 (a stop can leave a sliver)
             Filter4 hpL (true, 300.0, sc.sr), hpR (true, 300.0, sc.sr);
             const bool liveRef = expectLand && ! jumpDone; // every Lift build cuts its last bar, whatever the preset
             for (juce::int64 i = 0; i < total; ++i)
@@ -1144,6 +1132,7 @@ namespace
                     const bool inLive = liveRef && pi >= start + sp.cut - 1.0e-9 && pi < land;
                     if (k >= 0 && k < nWin) wIn[(size_t) k] += inLive ? hl * hl + hr * hr
                                                                        : inL[(size_t) i] * inL[(size_t) i] + inR[(size_t) i] * inR[(size_t) i];
+                    if (k >= 0 && k < nWin) ++wN[(size_t) k];
                 }
                 if (i >= lat)
                 {
@@ -1156,8 +1145,9 @@ namespace
                 }
             }
             int qk = 0;
+            const int minN = (int) (0.25 * 60.0 / bpm * sc.sr / 4.0); // a quarter of a 1/16 note
             for (int k = 0; k < nWin; ++k)
-                if (wIn[(size_t) k] > 1.0e-6)
+                if (wIn[(size_t) k] > 1.0e-6 && wN[(size_t) k] >= minN)
                 {
                     const double r = 10.0 * std::log10 ((wOut[(size_t) k] + 1.0e-12) / wIn[(size_t) k]);
                     if (r < res.quietest) { res.quietest = r; qk = k; }
@@ -1185,14 +1175,14 @@ namespace
     {
         int runs = 0, passed = 0;
         double worstLimit = 0.0, quietest = 1.0e9;
-        long snareHits = 0;
+        long slices = 0;
         juce::StringArray failures;
         void add (const Sc& sc, const ScOut& o)
         {
             ++runs;
             worstLimit = std::max (worstLimit, o.maxLimitDb);
             quietest = std::min (quietest, o.quietest);
-            snareHits += o.snareHits;
+            slices += o.slices;
             if (o.ok) ++passed;
             else if (failures.size() < 120) failures.add (sc.name + ": " + o.why);
         }
@@ -1200,7 +1190,7 @@ namespace
         {
             juce::String s = title.paddedRight (' ', 34) + (passed == runs ? "OK    " : "FAIL  ")
                              + juce::String (passed) + "/" + juce::String (runs) + " pass; "
-                             + juce::String (snareHits) + " snare hits all on the grid" + (passed == runs ? "" : " (see failures)")
+                             + juce::String (slices) + " repeat slices all on the grid" + (passed == runs ? "" : " (see failures)")
                              + "; quietest 1/16 " + juce::String (quietest, 1) + " dB; most limiting "
                              + juce::String (worstLimit, 1) + " dB";
             for (auto& f : failures) s << "\n      - " << f;
@@ -1311,86 +1301,6 @@ namespace
             if (j < 0) return s;
             s = s.substring (0, i) + s.substring (j + 1);
         }
-    }
-
-    // SNARE DRY: the snare roll must never go through the echo or reverb (an echo of a roll puts
-    // extra hits off the beat). Silent input, nothing but the snare: the output with every Space
-    // type at full must be bit-identical to the output with Space off, for every roll type, and
-    // silent until the first hit (+ latency). Also every hit is on a straight 1/8..1/32 line.
-    Result checkSnareDry()
-    {
-        Result res;
-        int runs = 0, hitsAll = 0;
-        auto run = [&] (int snType, int spType, std::vector<float>& out, std::vector<juce::int64>& hits, int& lat)
-        {
-            SkyliftProcessor proc;
-            TestHead head;
-            proc.setPlayHead (&head);
-            proc.setPlayConfigDetails (2, 2, kRate, kBlock);
-            setChoice (proc, "preset", 1.f);
-            proc.handleUpdateNowIfNeeded();
-            proc.prepareToPlay (kRate, kBlock);
-            for (auto* id : { "fType", "rMode", "sType", "iType" }) setChoice (proc, id, 0.f);
-            for (auto* id : { "filter", "repeat", "riser", "impact", "build" }) setChoice (proc, id, 0.f);
-            setChoice (proc, "autoBars", 1.f);         // 2 bars
-            setChoice (proc, "snType", (float) snType);
-            setChoice (proc, "snare", 1.f);
-            setChoice (proc, "spType", (float) spType);
-            setChoice (proc, "space", spType > 0 ? 1.f : 0.f);
-            lat = proc.getLatencySamples();
-            const juce::int64 total = (juce::int64) std::llround (8.0 * kSpb) + lat;
-            juce::AudioBuffer<float> buf (2, kBlock);
-            juce::MidiBuffer midi;
-            int seen = 0;
-            buf.setSize (2, 0, false, false, true);
-            proc.processBlock (buf, midi); // running before LIFT is pressed (the first block reads the controls)
-            buf.setSize (2, kBlock, false, false, true);
-            for (juce::int64 pos = 0; pos < total; pos += kBlock)
-            {
-                if (pos == 0)
-                {
-                    auto* a = proc.apvts.getParameter ("autoStart");
-                    a->setValueNotifyingHost (a->getValue() > 0.5f ? 0.f : 1.f);
-                }
-                buf.clear();
-                head.ppq = (double) pos / kSpb; head.playing = true;
-                proc.processBlock (buf, midi);
-                for (int s = 0; s < kBlock; ++s) out.push_back (buf.getSample (0, s) + buf.getSample (1, s));
-                const int h = proc.snareHits.load();
-                for (; seen < h; ++seen) hits.push_back (proc.snareHitLog[seen % 256]);
-            }
-            out.resize ((size_t) total);
-        };
-        for (int sn = 1; sn <= 5; ++sn)
-        {
-            std::vector<float> ref; std::vector<juce::int64> refHits; int lat = 0;
-            run (sn, 0, ref, refHits, lat);
-            if (refHits.empty()) { res.fail ("roll " + juce::String (sn) + ": no hits"); continue; }
-            hitsAll += (int) refHits.size();
-            for (auto h : refHits)
-            {
-                const double beat = (double) h / kSpb;
-                const double d = beat - std::floor (beat / 0.125 + 1.0e-6) * 0.125;
-                if (d > 1.0 / kSpb + 1.0e-9) { res.fail ("roll " + juce::String (sn) + ": hit off the 1/32 grid at beat " + juce::String (beat, 5)); break; }
-            }
-            for (size_t i = 0; i < (size_t) (refHits.front() + lat) && i < ref.size(); ++i)
-                if (ref[i] != 0.f) { res.fail ("roll " + juce::String (sn) + ": sound before the first hit"); break; }
-            for (int sp : { 1, 2, 3, 4, 5 })
-            {
-                std::vector<float> o; std::vector<juce::int64> oh; int l2 = 0;
-                run (sn, sp, o, oh, l2);
-                ++runs;
-                if (oh != refHits) { res.fail ("roll " + juce::String (sn) + " space " + juce::String (sp) + ": hits moved"); continue; }
-                float worst = 0.f; size_t at = 0;
-                for (size_t i = 0; i < o.size(); ++i)
-                    if (std::abs (o[i] - ref[i]) > worst) { worst = std::abs (o[i] - ref[i]); at = i; }
-                if (worst > 1.0e-6f)
-                    res.fail ("roll " + juce::String (sn) + " space " + juce::String (sp) + ": snare changed by the space effect at beat "
-                              + juce::String ((double) at / kSpb, 3));
-            }
-        }
-        res.notes << runs << " runs, " << hitsAll << " hits: every hit on a straight 1/32 line, the roll dry (no echo or reverb of a hit)";
-        return res;
     }
 
     // ON THE GRID (what you hear): play each preset on the club loop (kick on every beat, clap on
@@ -1614,6 +1524,59 @@ namespace
     // NaN / INF IN: a broken plugin before Skylift sends NaN and infinite samples mid-build. The
     // output must stay finite, the build must still land on its sample, and once it has rung out
     // the output must be the input again, bit for bit.
+    // KNOB DIVISIONS: the Build knob picks the repeat division by where it sits (each quarter of
+    // its travel is one step: 1/4, 1/8, 1/16, 1/32, as the ring is labelled), and a parked knob
+    // holds that division for as long as it is left there: 32 bars here, repeat running all the way.
+    Result checkKnobDivisions()
+    {
+        Result res;
+        const float at[4] = { 0.15f, 0.40f, 0.62f, 0.90f };
+        const double want[4] = { 1.0, 0.5, 0.25, 0.125 };
+        long slicesAll = 0;
+        for (int k = 0; k < 4; ++k)
+        {
+            setRate (48000.0, 128.0);
+            gLoopKind = 0; gInputGain = 0.5f;
+            SkyliftProcessor proc;
+            TestHead head;
+            proc.setPlayHead (&head);
+            proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+            setChoice (proc, "preset", 1.f);
+            proc.handleUpdateNowIfNeeded();
+            proc.prepareToPlay (kRate, kBlock);
+            proc.apvts.getParameter ("build")->setValueNotifyingHost (at[k]);
+            juce::AudioBuffer<float> buf (2, kBlock);
+            juce::MidiBuffer midi;
+            const juce::int64 total = (juce::int64) (128.0 * kSpb);
+            int wrong = 0, off = 0, slices0 = -1;
+            bool bad = false;
+            for (juce::int64 pos = 0; pos < total; pos += kBlock)
+            {
+                makeLoop (buf, (int) pos);
+                head.ppq = (double) pos / kSpb; head.playing = true;
+                proc.processBlock (buf, midi);
+                for (int c = 0; c < 2; ++c)
+                    for (int s = 0; s < kBlock; ++s)
+                        if (! std::isfinite (buf.getSample (c, s)) || std::abs (buf.getSample (c, s)) > SkyliftProcessor::kCeiling + 1.0e-5f) bad = true;
+                if (head.ppq < 8.0) continue; // the knob's ramp has settled
+                if (slices0 < 0) slices0 = proc.sliceCount.load();
+                if (std::abs (proc.repeatUnitNow.load() - want[k]) > 1.0e-6) ++wrong;
+                if (proc.repeatStage.load() == 0) ++off;
+            }
+            const int slices = proc.sliceCount.load() - juce::jmax (0, slices0);
+            const int expected = (int) ((128.0 - 8.0) / want[k]);
+            slicesAll += slices;
+            const juce::String name = "knob " + juce::String (juce::roundToInt (at[k] * 100.f)) + "%";
+            if (bad) res.fail (name + ": NaN or over the ceiling");
+            if (wrong > 0) res.fail (name + ": not 1/" + juce::String (4.0 / want[k], 0) + " in " + juce::String (wrong) + " blocks");
+            if (off > 0) res.fail (name + ": the repeat stopped in " + juce::String (off) + " blocks");
+            if (std::abs (slices - expected) > 2) res.fail (name + ": " + juce::String (slices) + " slices in 30 bars, expected " + juce::String (expected));
+            res.notes << name << " = 1/" << juce::String (4.0 / want[k], 0) << " (" << slices << " slices); ";
+        }
+        res.notes << "each division held for 30 bars with the repeat running throughout";
+        return res;
+    }
+
     Result checkBadInput()
     {
         Result res;
@@ -1700,7 +1663,7 @@ namespace
                     setChoice (proc, "iType", (float) imp);
                     setChoice (proc, "impact", on ? amt : 0.f);
                     const int lat = proc.getLatencySamples();
-                    const double land = 20.0;
+                    const double land = 4.0 + kBarsFor[kPresets[0].bars] * 4.0; // pressed in bar 1: the build starts on bar 2
                     const juce::int64 a = (juce::int64) std::llround (land * kSpb) + lat, n = (juce::int64) kSpb;
                     const juce::int64 total = a + n + kBlock;
                     juce::AudioBuffer<float> buf (2, kBlock);
@@ -1751,7 +1714,8 @@ int main (int argc, char** argv)
     // local runs; the CI always runs everything)
     const juce::String only = argc > 2 ? juce::String (argv[2]) : juce::String();
     auto want = [&] (const char* k) { return only.isEmpty() || only.contains (k); };
-    for (int i = 0; i < kNumPresets && want ("presets"); ++i)
+    const int presetCount = only.contains ("first8") ? 8 : kNumPresets; // "first8": a quick look at the first presets
+    for (int i = 0; i < presetCount && (want ("presets") || only.contains ("first8")); ++i)
     {
         juce::AudioBuffer<float> audio;
         const bool preview = i < 15;
@@ -1818,6 +1782,14 @@ int main (int argc, char** argv)
         report << line << "\n";
         if (! b1.ok) ++failures;
     }
+    if (want ("knob"))
+    {
+        auto kd = checkKnobDivisions();
+        const auto line = juce::String ("KNOB DIVISIONS (parked, endless)  ") + (kd.ok ? "OK    " : "FAIL  ") + kd.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! kd.ok) ++failures;
+    }
     if (want ("badinput"))
     {
         auto bi = checkBadInput();
@@ -1825,14 +1797,6 @@ int main (int argc, char** argv)
         std::printf ("\n%s\n", line.toRawUTF8());
         report << line << "\n";
         if (! bi.ok) ++failures;
-    }
-    if (want ("snaredry"))
-    {
-        auto sd = checkSnareDry();
-        const auto line = juce::String ("PULSE DRY (no echo, on the grid)  ") + (sd.ok ? "OK    " : "FAIL  ") + sd.notes;
-        std::printf ("\n%s\n", line.toRawUTF8());
-        report << line << "\n";
-        if (! sd.ok) ++failures;
     }
     if (want ("keys"))
     {
@@ -1855,7 +1819,7 @@ int main (int argc, char** argv)
     }
     if (want ("matrix"))
     {
-        report << "\nEXTENDED CHECKS (each run: landing on the exact sample, impact there, every snare hit on the grid\n"
+        report << "\nEXTENDED CHECKS (each run: landing on the exact sample, impact there, every repeat slice on the grid\n"
                   "and exactly on the even 1/4-1/8-1/16-1/32 step plan, the repeat never leaving the mix,\n"
                   "no 1/16 note more than 12 dB under the track, never above -0.3 dBFS, at most 6 dB limiting,\n"
                   "no NaN, output identical to the input while idle)\n";

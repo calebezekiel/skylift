@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 
 # Mac: VST3 + AU.  Windows: VST3.
 # If your macOS is older than 10.15, change GIT_TAG below to 7.0.12.
-project(Skylift VERSION 0.5.0)
+project(Skylift VERSION 0.6.0)
 
 if(APPLE)
     set(PLUGIN_FORMATS VST3 AU)

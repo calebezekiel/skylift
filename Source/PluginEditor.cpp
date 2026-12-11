@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "PULSE", "SWOOSH", "IMPACT", "SPACE" };
+    const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "", "SWOOSH", "IMPACT", "SPACE" };
     const char* kStateNames[5] = { "IDLE", "ARMED: WAITING FOR THE BAR", "BUILDING", "AT PEAK", "DROPPING ON THE NEXT LINE" };
 
     void fillCombo (juce::AudioProcessorValueTreeState& v, const char* id, juce::ComboBox& box)
@@ -499,7 +499,7 @@ void SkyliftEditor::renderBackground (float physScale)
         return depth;
     };
     for (int i = 0; i < 6; ++i)
-        for (int n = 0; n < 4; ++n)
+        for (int n = 0; n < 4 && ! cards[i].isEmpty(); ++n)
         {
             const auto c = cards[i];
             bolt ({ c.getX() + rnd.nextFloat() * c.getWidth(), c.getY() + rnd.nextFloat() * c.getHeight() },
@@ -573,6 +573,7 @@ void SkyliftEditor::renderBackground (float physScale)
     title.setExtraKerningFactor (0.22f);
     for (int i = 0; i < 6; ++i)
     {
+        if (cards[i].isEmpty()) continue; // card 2 (the snare / pulse) was removed
         const auto c = cards[i];
         const auto p = chamfer (c, 10.f * sc);
         g.setColour (C (TC::card).withAlpha (light ? 0.75f : 0.62f));
@@ -788,13 +789,13 @@ void SkyliftEditor::resized()
     specR = R (626.f, 26.f, 300.f, 60.f);
     specB = R (200.f, 600.f, 560.f, 26.f);
 
-    // three cards down each side: Filter / Repeat / Snare on the left, Swoosh / Impact / Space on the right
+    // Filter / Repeat on the left (centred on the right column), Swoosh / Impact / Space on the right.
+    // Card 2 (the snare, then the pulse) was removed at the owner's request: it stays empty.
     for (int i = 0; i < 3; ++i)
-    {
-        const float y = 104.f + (float) i * 130.f;
-        cards[i]     = R (40.f,  y, 228.f, 120.f);
-        cards[i + 3] = R (692.f, y, 228.f, 120.f);
-    }
+        cards[i + 3] = R (692.f, 104.f + (float) i * 130.f, 228.f, 120.f);
+    cards[0] = R (40.f, 169.f, 228.f, 120.f);
+    cards[1] = R (40.f, 299.f, 228.f, 120.f);
+    cards[2] = {};
 
     juce::Slider* knobs[6] = { &filter, &repeat, &snare, &riser, &impact, &space };
     juce::ComboBox* boxes[6] = { &fBox, &rBox, &snBox, &sBox, &iBox, &spBox };
@@ -802,6 +803,9 @@ void SkyliftEditor::resized()
     {
         const auto c = cards[i];
         const bool left = i < 3;
+        knobs[i]->setVisible (! c.isEmpty());
+        boxes[i]->setVisible (! c.isEmpty());
+        if (c.isEmpty()) continue;
         knobs[i]->setTextBoxStyle (juce::Slider::TextBoxRight, false, juce::roundToInt (66.f * sc), juce::roundToInt (30.f * sc));
         knobs[i]->setBounds (juce::Rectangle<float> (c.getX() + (left ? 44.f : 79.f) * sc, c.getY() + 26.f * sc,
                                                      136.f * sc, 64.f * sc).toNearestInt());

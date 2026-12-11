@@ -52,14 +52,13 @@ public:
     std::atomic<int>   dropCount { 0 };      // increments each time the impact fires
     std::atomic<juce::int64> dropSample { -1 }; // sample (counted since prepareToPlay) where the last impact started
     std::atomic<juce::int64> landSample { -1 }; // sample where the last build landed (impact or not)
-    juce::int64 snareHitLog[256] {};       // sample of each snare hit (ring, index = hit number % 256), for the check
+    juce::int64 sliceLog[256] {};          // sample where each repeat slice started (ring, index = slice number % 256), for the check
     std::atomic<int>   autoState { 0 };      // 0 idle, 1 armed, 2 building, 3 at peak, 4 drop armed
     std::atomic<bool>  hostSynced { false }; // true while the host transport is running and giving beat positions
     std::atomic<bool>  autoDriving { false }; // true while Auto Build (or its drop cut) sets the build level
-    std::atomic<int>   snareHits { 0 };      // increments on every snare-roll hit (for tests and visuals)
+    std::atomic<int>   sliceCount { 0 };     // increments on every repeat slice start (for the check)
     std::atomic<int>   repeatStage { 0 };    // current beat-repeat step, 0 = not repeating
     std::atomic<bool>  lastBarOn { false }; // true in the last bar of a Lift build (nothing below 300 Hz)
-    std::atomic<float> snareUnitNow { 0.f }; // beats between snare hits at the end of the last block (0 = none)
     std::atomic<float> repeatUnitNow { 0.f }; // beats per repeat slice at the end of the last block (0 = none)
     std::atomic<int>   songRoot { -1 };      // root note heard in the last build (0 = C .. 11 = B), -1 = not sure
 
@@ -102,7 +101,8 @@ private:
     juce::dsp::StateVariableTPTFilter<float> hpf, lpf, bpf, noiseF;
 
     juce::SmoothedValue<float> manualSm, stutMixSm;
-    juce::Random rng, pulseRng;
+    juce::Random rng;
+    int sliceAge = 0; // samples since the last repeat slice started (slice motion)
 
     // Auto-build / drop state
     double autoFrac = 0.0;
@@ -141,10 +141,6 @@ private:
     int sinceOnset = 0;
 
     // Snare roll voice
-    juce::dsp::StateVariableTPTFilter<float> snNoiseF;
-    double snT = 10.0, snPhase = 0.0, snAcc = 0.0;
-    float snVel = 0.f, snF0 = 200.f, snDecay = 20.f;
-    bool snWasOn = false;
 
     // Space: reverb, ping-pong echo, stereo narrowing
     juce::Reverb reverb;

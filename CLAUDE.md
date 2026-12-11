@@ -1,6 +1,6 @@
 # Skylift: notes for Claude Code
 
-Skylift is a JUCE 8 audio plugin (EDM build-up effect: filter rise, beat repeat, pulse, swoosh, impact, Lift (auto build, drops by itself, a second press switches it off; Drop is a parameter with no button), 100 presets of 4 bars in 7 categories, 14 color schemes). Formats: VST3 + AU on Mac, VST3 on Windows. It is never built locally by the owner; the Mac does not have Xcode. Installers are built on GitHub's machines by `.github/workflows/build.yml`.
+Skylift is a JUCE 8 audio plugin (EDM build-up effect: filter rise, beat repeat, swoosh, impact, Lift (auto build, drops by itself, a second press switches it off; Drop is a parameter with no button), 100 presets of 8 bars in 7 categories, 14 color schemes). Formats: VST3 + AU on Mac, VST3 on Windows. It is never built locally by the owner; the Mac does not have Xcode. Installers are built on GitHub's machines by `.github/workflows/build.yml`.
 
 ## What to do when asked to "build" or "ship" it
 
@@ -27,7 +27,7 @@ Since 2026-12-10 this Mac has the Command Line Tools (git, clang). CMake 4.5.1 a
 - `Source/PluginEditor.*`: the interface (960x640 design, scales by width; static parts cached in bgCache), logo, color menu, window-size menu.
 - `Source/PortalView.h`: the sparkle field. `Source/SkyliftLookAndFeel.h`: knobs, buttons, dropdowns.
 - `Source/Themes.h`: 14 color schemes (generated data). `Source/Presets.h`: the 100 presets.
-- `tests/SkyliftCheck.cpp`: headless check run by the `check` job. It plays every preset through a test loop, checks timing (repeat and pulse start on the first beat, drop on the bar; ON THE GRID: every sharp hit in the real output of every preset is on a straight 1/32 line; PULSE DRY: the pulse is never echoed or reverbed and every hit is on a straight 1/32 line), levels and NaNs, and uploads `Skylift-Check` and runs it twice (results.txt must match). It also covers every preset at every length, 4 sample rates x 8 block sizes x 6 tempos x 3 meters, host events mid-build (second press, preset change, bypass, stop, loop, jump), and renders every preset at 2 and 4 bars (Skylift-Renders artifact). Skylift-Check holds report.txt, results.txt and the interface PNGs. pluginval (strictness 10) runs on the Mac AU/VST3 and Windows VST3 in the pluginval-* jobs. Read report.txt after every change to the DSP or presets.
+- `tests/SkyliftCheck.cpp`: headless check run by the `check` job. It plays every preset through a test loop, checks timing (repeat starts on beat 2 and every slice is on the 1/4-1/8-1/16-1/32 plan, drop on the bar; ON THE GRID: every sharp hit in the real output of every preset is on a straight 1/32 line), levels and NaNs, and uploads `Skylift-Check` and runs it twice (results.txt must match). It also covers every preset at every length, 4 sample rates x 8 block sizes x 6 tempos x 3 meters, host events mid-build (second press, preset change, bypass, stop, loop, jump), and renders every preset at 2 and 4 bars (Skylift-Renders artifact). Skylift-Check holds report.txt, results.txt and the interface PNGs. pluginval (strictness 10) runs on the Mac AU/VST3 and Windows VST3 in the pluginval-* jobs. Read report.txt after every change to the DSP or presets.
 - The Mac job runs on `macos-15-intel` because the arm64 `macos-latest` pool repeatedly failed to pick up jobs. It builds for Intel Macs only (x86_64), as the owner needs.
 - Plugin IDs (must not change once users have projects): manufacturer `Sklb`, plugin `Skl1`.
 
@@ -39,15 +39,15 @@ Since 2026-12-10 this Mac has the Command Line Tools (git, clang). CMake 4.5.1 a
 
 ## Build structure (the owner's spec, updated 2026-12-11)
 
-- A Lift build hears beat one, then repeats only that beat to the drop (it never leaves the mix), cut into 1/4, 1/8, 1/16, then 1/32 notes, each step exactly a quarter of the build (the step plan, `makePlan` in PluginProcessor.cpp). Presets use repeat style 1 (Accelerating) only.
-- No snare (the owner removed it). The "snare" parameters (IDs kept for saved projects) now drive the PULSE: a gated white-noise burst through a rising band-pass, one burst per repeat slice, starting on the downbeat, dry (after the space stage).
+- A Lift build hears beat one, then repeats only that beat to the drop (it never leaves the mix), cut into 1/4 notes for half the build, 1/8 for a quarter, 1/16 and 1/32 for an eighth each (owner's reference photo, 2026-12-11: an 8-bar build is 4+2+1+1 bars; the step plan, `makePlan` shape 0). The filter, riser, space etc. rise one equal quarter per step (`planLift`) and pump on every slice (slice motion). The Build ring shows that lift; the manual Build knob uses even quarters (shape 2), so each quarter of the ring is one division (labelled 1/4, 1/8, 1/16, 1/32) and a parked knob repeats there forever (KNOB DIVISIONS check). Presets use repeat style 1 (Accelerating) only.
+- No snare and no pulse: the owner removed both (2026-12-11). The `snType` / `snare` parameter IDs stay (named Unused 1/2) so saved projects load; they do nothing. The PULSE card is gone from the interface (card slot 2 left empty).
 - The last bar of a Lift build has nothing below 300 Hz (24 dB/oct; the music is cut before the level makeup so the repeat stays loud), then the impact on the 1. No silence gap, no un-chopped live bar (removed 2026-12-11: the owner wants the repeats to never disappear).
 - The impact boom tunes itself to the song's root (auto-detect only, by the owner's choice). IMPACT BLEND keeps it at +2..+6 dB on the drop.
-- The check encodes this spec independently (`specPlan` in tests/SkyliftCheck.cpp): exact pulse pattern, lockstep, repeat running at every block to the drop, BEAT ONE HELD TO THE DROP, 1 ms onset tolerance. Local runs: `build/SkyliftCheck_artefacts/Release/SkyliftCheck out "presets,onsets,beatone"` (second argument picks sections).
+- The check encodes this spec independently (`specPlan` in tests/SkyliftCheck.cpp): exact repeat slice pattern, repeat step at every block, repeat running at every block to the drop, BEAT ONE HELD TO THE DROP, 1 ms onset tolerance. Local runs: `build/SkyliftCheck_artefacts/Release/SkyliftCheck out "presets,onsets,beatone"` (second argument picks sections).
 
 ## Timing rules
 
-- The grid is counted from ppq 0 only (the host's last-bar-start is ignored). Presets use only straight repeats (no triplet or pitch-up modes); the echo is a 1/4 note; the pulse is added after the space stage.
+- The grid is counted from ppq 0 only (the host's last-bar-start is ignored). Presets use only straight repeats (no triplet or pitch-up modes); the echo is a 1/4 note.
 
 ## Known limits (be honest about these)
 

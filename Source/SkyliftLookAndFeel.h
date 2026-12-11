@@ -94,6 +94,32 @@ public:
             }
             ring (R * 0.74f, 1.5f, accent.withAlpha (0.75f));
 
+            // beat-repeat divisions: each quarter of the ring is one step (the Build knob and a
+            // Lift build both cross into the next step at these marks)
+            {
+                const char* const divs[4] = { "1/4", "1/8", "1/16", "1/32" };
+                Font df (FontOptions (R * 0.068f, Font::bold));
+                g.setFont (df);
+                for (int k = 0; k < 4; ++k)
+                {
+                    const float f = (float) k / 4.f;
+                    const float a = startAngle + f * (endAngle - startAngle);
+                    const bool reached = pos >= f + 1.0e-4f || (k == 0 && pos > 0.001f);
+                    const float sa = std::sin (a), ca = std::cos (a);
+                    g.setColour ((reached ? accent.brighter (0.5f) : col (TC::text)).withAlpha (reached ? 1.f : 0.6f));
+                    g.drawLine (c.x + R * 0.74f * sa, c.y - R * 0.74f * ca, c.x + R * 0.87f * sa, c.y - R * 0.87f * ca, 2.f);
+                    // the label sits just past the mark (clockwise), inside the ring
+                    const float la = a + 0.16f;
+                    const float lr = R * 0.695f;
+                    const auto lc = Point<float> (c.x + lr * std::sin (la), c.y - lr * std::cos (la));
+                    const auto box = Rectangle<float> (R * 0.20f, R * 0.085f).withCentre (lc);
+                    g.setColour (col (TC::bg0).withAlpha (0.7f));
+                    g.fillRoundedRectangle (box, R * 0.03f);
+                    g.setColour ((reached ? accent.brighter (0.6f) : col (TC::text)).withAlpha (reached ? 1.f : 0.75f));
+                    g.drawText (divs[k], box, Justification::centred);
+                }
+            }
+
             // glowing handle
             const float hx = c.x + ringR * std::sin (angle);
             const float hy = c.y - ringR * std::cos (angle);
