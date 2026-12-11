@@ -23,34 +23,34 @@ jobs:
 
       - name: Make installer
         run: |
-          VST3=$(find build -name "Skylift.vst3" -type d | head -1)
-          AU=$(find build -name "Skylift.component" -type d | head -1)
+          VST3=$(find build -name "Ascend.vst3" -type d | head -1)
+          AU=$(find build -name "Ascend.component" -type d | head -1)
           echo "VST3: $VST3"
           echo "AU: $AU"
           test -d "$VST3" && test -d "$AU"
           mkdir -p root/vst3 root/au
           cp -R "$VST3" root/vst3/
           cp -R "$AU" root/au/
-          pkgbuild --root root/vst3 --identifier com.skylift.skylift.vst3 \
+          pkgbuild --root root/vst3 --identifier com.ascend.ascend.vst3 \
             --install-location "/Library/Audio/Plug-Ins/VST3" vst3.pkg
-          pkgbuild --root root/au --identifier com.skylift.skylift.au \
+          pkgbuild --root root/au --identifier com.ascend.ascend.au \
             --install-location "/Library/Audio/Plug-Ins/Components" au.pkg
-          productbuild --package vst3.pkg --package au.pkg Skylift-Mac-Installer.pkg
+          productbuild --package vst3.pkg --package au.pkg Ascend-Mac-Installer.pkg
 
       - name: Check the Audio Unit loads (auval)
         continue-on-error: true
         run: |
           # install where the system can see it, then ask Apple's validator
-          sudo installer -pkg Skylift-Mac-Installer.pkg -target /
+          sudo installer -pkg Ascend-Mac-Installer.pkg -target /
           sudo killall -9 AudioComponentRegistrar 2>/dev/null || true
           sleep 3
-          auval -a | grep -i "Sklb" || true
-          auval -v aufx Skl1 Sklb 2>&1 | tail -40
+          auval -a | grep -i "Ascd" || true
+          auval -v aufx Asc1 Ascd 2>&1 | tail -40
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Skylift-Mac-Installer
-          path: Skylift-Mac-Installer.pkg
+          name: Ascend-Mac-Installer
+          path: Ascend-Mac-Installer.pkg
 
   # Backup Mac build on the Apple Silicon pool, in case the Intel pool has no free machine.
   # It still builds for Intel Macs (x86_64) and tests that build under Rosetta.
@@ -70,35 +70,35 @@ jobs:
 
       - name: Make installer
         run: |
-          VST3=$(find build -name "Skylift.vst3" -type d | head -1)
-          AU=$(find build -name "Skylift.component" -type d | head -1)
+          VST3=$(find build -name "Ascend.vst3" -type d | head -1)
+          AU=$(find build -name "Ascend.component" -type d | head -1)
           test -d "$VST3" && test -d "$AU"
           mkdir -p root/vst3 root/au
           cp -R "$VST3" root/vst3/
           cp -R "$AU" root/au/
-          lipo -info "$VST3/Contents/MacOS/Skylift"
-          pkgbuild --root root/vst3 --identifier com.skylift.skylift.vst3 \
+          lipo -info "$VST3/Contents/MacOS/Ascend"
+          pkgbuild --root root/vst3 --identifier com.ascend.ascend.vst3 \
             --install-location "/Library/Audio/Plug-Ins/VST3" vst3.pkg
-          pkgbuild --root root/au --identifier com.skylift.skylift.au \
+          pkgbuild --root root/au --identifier com.ascend.ascend.au \
             --install-location "/Library/Audio/Plug-Ins/Components" au.pkg
-          productbuild --package vst3.pkg --package au.pkg Skylift-Mac-Installer.pkg
+          productbuild --package vst3.pkg --package au.pkg Ascend-Mac-Installer.pkg
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Skylift-Mac-Installer-backup
-          path: Skylift-Mac-Installer.pkg
+          name: Ascend-Mac-Installer-backup
+          path: Ascend-Mac-Installer.pkg
 
       - name: pluginval (Intel build, under Rosetta, strictness 10)
         run: |
           softwareupdate --install-rosetta --agree-to-license || true
-          sudo installer -pkg Skylift-Mac-Installer.pkg -target /
+          sudo installer -pkg Ascend-Mac-Installer.pkg -target /
           sudo killall -9 AudioComponentRegistrar 2>/dev/null || true
           curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q pluginval.zip
           arch -x86_64 pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
-            --timeout-ms 1800000 /Library/Audio/Plug-Ins/VST3/Skylift.vst3
+            --timeout-ms 1800000 /Library/Audio/Plug-Ins/VST3/Ascend.vst3
           arch -x86_64 pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
-            --timeout-ms 1800000 /Library/Audio/Plug-Ins/Components/Skylift.component
+            --timeout-ms 1800000 /Library/Audio/Plug-Ins/Components/Ascend.component
 
   windows:
     runs-on: windows-latest
@@ -114,7 +114,7 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          VST3=$(find build -name "Skylift.vst3" -type d | head -1)
+          VST3=$(find build -name "Ascend.vst3" -type d | head -1)
           echo "VST3: $VST3"
           test -d "$VST3"
           mkdir -p pkg
@@ -124,17 +124,17 @@ jobs:
           rem Right-click this file and choose "Run as administrator".
           set DEST=%CommonProgramFiles%\VST3
           if not exist "%DEST%" mkdir "%DEST%"
-          xcopy /E /I /Y "%~dp0Skylift.vst3" "%DEST%\Skylift.vst3"
+          xcopy /E /I /Y "%~dp0Ascend.vst3" "%DEST%\Ascend.vst3"
           echo.
           echo Installed to %DEST%. Rescan plug-ins in your DAW.
           pause
           BAT
-          cd pkg && 7z a ../Skylift-Windows.zip .
+          cd pkg && 7z a ../Ascend-Windows.zip .
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Skylift-Windows
-          path: Skylift-Windows.zip
+          name: Ascend-Windows
+          path: Ascend-Windows.zip
 
   # Runs every preset through a test loop and checks timing, levels and the interface.
   # Separate from the installer jobs, so a failed check never blocks the installers.
@@ -173,7 +173,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Skylift-Check
+          name: Ascend-Check
           path: |
             check-output/report.txt
             check-output/results.txt
@@ -182,7 +182,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Skylift-Renders
+          name: Ascend-Renders
           path: check-output/renders
           retention-days: 3
 
@@ -193,11 +193,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Skylift-Mac-Installer
+          name: Ascend-Mac-Installer
 
       - name: Install the plugin and get pluginval
         run: |
-          sudo installer -pkg Skylift-Mac-Installer.pkg -target /
+          sudo installer -pkg Ascend-Mac-Installer.pkg -target /
           sudo killall -9 AudioComponentRegistrar 2>/dev/null || true
           curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
           unzip -q pluginval.zip
@@ -205,13 +205,13 @@ jobs:
       - name: pluginval VST3 (strictness 10)
         run: |
           pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
-            --timeout-ms 1800000 --output-dir logs-vst3 /Library/Audio/Plug-Ins/VST3/Skylift.vst3
+            --timeout-ms 1800000 --output-dir logs-vst3 /Library/Audio/Plug-Ins/VST3/Ascend.vst3
 
       - name: pluginval AU (strictness 10)
         if: always()
         run: |
           pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process \
-            --timeout-ms 1800000 --output-dir logs-au /Library/Audio/Plug-Ins/Components/Skylift.component
+            --timeout-ms 1800000 --output-dir logs-au /Library/Audio/Plug-Ins/Components/Ascend.component
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -225,16 +225,16 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Skylift-Windows
+          name: Ascend-Windows
 
       - name: pluginval VST3 (strictness 10)
         shell: bash
         run: |
-          7z x -y Skylift-Windows.zip -opkg > /dev/null
+          7z x -y Ascend-Windows.zip -opkg > /dev/null
           curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
           7z x -y pluginval.zip -opv > /dev/null
           ./pv/pluginval.exe --strictness-level 10 --validate-in-process \
-            --timeout-ms 1800000 --output-dir logs-vst3 pkg/Skylift.vst3
+            --timeout-ms 1800000 --output-dir logs-vst3 pkg/Ascend.vst3
 
       - uses: actions/upload-artifact@v4
         if: always()

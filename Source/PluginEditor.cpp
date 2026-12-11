@@ -261,7 +261,7 @@ void SkyliftEditor::timerCallback()
     lastOnsets = onsets;
     lastDrops = drops;
 
-    // Save CPU: when Skylift is idle and no audio is coming in, the sparkles drift at 10 fps
+    // Save CPU: when Ascend is idle and no audio is coming in, the sparkles drift at 10 fps
     // instead of 30 and the spectrum bars stand still (any hit, drop or build brings full speed back).
     const bool driving = proc.autoDriving.load();
     const bool quiet = proc.bypassed.load() && inL < 0.012f && ! driving && st == 0 && ! onset && ! dropped;
@@ -284,7 +284,7 @@ void SkyliftEditor::timerCallback()
         repaint (specB.toNearestInt());
     }
 
-    // the power light shows when Skylift is working on the audio
+    // the power light shows when Ascend is working on the audio
     const bool act = ! proc.bypassed.load();
     if (act != activeLit) { activeLit = act; repaint (iconPower.expanded (4.f).toNearestInt()); }
 
@@ -378,7 +378,7 @@ void SkyliftEditor::drawLogo (juce::Graphics& g)
     Font f (FontOptions (30.f * sc, Font::bold));
     f.setExtraKerningFactor (0.26f);
     GlyphArrangement ga;
-    ga.addLineOfText (f, "SKYLIFT", 0.f, 0.f);
+    ga.addLineOfText (f, "ASCEND", 0.f, 0.f);
     Path word;
     ga.createPath (word);
     const auto wb = word.getBounds();
@@ -717,7 +717,7 @@ void SkyliftEditor::drawIcons (juce::Graphics& g)
         g.setColour (C (TC::bg0));
         g.fillEllipse (c.x - 2.4f * u, c.y - 2.4f * u, 4.8f * u, 4.8f * u);
     }
-    {   // power: lit while Skylift is working on the audio
+    {   // power: lit while Ascend is working on the audio
         const auto c = iconPower.getCentre();
         const Colour pc = activeLit ? C (TC::a1) : C (TC::text);
         if (activeLit)

@@ -1,4 +1,4 @@
-# Skylift
+# Ascend
 
 One-knob EDM build-up effect: filter rise, beat repeat, swoosh, impact and space (reverb, echo, stereo narrowing), with one Lift button, 100 presets in 7 categories and 14 colour schemes. Put it on a group or master track. Everything it plays is locked to the song's beat grid, counted from the start of the song.
 
@@ -22,9 +22,9 @@ The Mac installer puts in both VST3 and AU. The Windows package is VST3 only. An
 2. Upload everything in this folder (including the hidden `.github` folder).
 3. Open the Actions tab. "Build installers" runs by itself (about 10-15 minutes).
 4. Open the finished run and download:
-   - `Skylift-Mac-Installer` (unzip it, then right-click `Skylift-Mac-Installer.pkg` > Open; it is unsigned, so a plain double-click is blocked)
-   - `Skylift-Windows` (unzip, right-click `Install.bat` > Run as administrator)
-5. In your DAW, rescan plug-ins. Find it as "Skylift".
+   - `Ascend-Mac-Installer` (unzip it, then right-click `Ascend-Mac-Installer.pkg` > Open; it is unsigned, so a plain double-click is blocked)
+   - `Ascend-Windows` (unzip, right-click `Install.bat` > Run as administrator)
+5. In your DAW, rescan plug-ins. Find it as "Ascend".
 
 The Mac job also runs Apple's `auval` check on the Audio Unit. Open the "Check the Audio Unit loads" step in the log. If it says "AU VALIDATION SUCCEEDED", Logic and GarageBand will accept it.
 
@@ -32,12 +32,12 @@ The Mac job also runs Apple's `auval` check on the Audio Unit. Open the "Check t
 
 - Beat Repeat slices are cut on your DAW's beat grid and re-lock to it every slice, so repeats never drift. Beat one is grabbed once when the repeats start; each faster step cuts up that same beat from its start.
 - **Snap** (Off / Beat / Bar, default Bar): LIFT starts on a bar line and runs for the chosen length, locked to your DAW's timeline, so the impact lands on the 1 of the bar after the build (a 2-bar build started on bar 1 lands on bar 3). Press it anywhere in the first beat of a bar and it counts from that bar; later than that, it starts on the next bar. Pressed while stopped, it starts when you press play. Loops and relocates keep it on the grid.
-- The status box shows HOST SYNC while your DAW transport is playing. When the transport is stopped, Skylift keeps time with its own clock at the host tempo (FREE CLOCK), so it still works but is not tied to your DAW's bars.
+- The status box shows HOST SYNC while your DAW transport is playing. When the transport is stopped, Ascend keeps time with its own clock at the host tempo (FREE CLOCK), so it still works but is not tied to your DAW's bars.
 - Tempo, time signature and bar positions are read from the host (Ableton, Logic, FL Studio, GarageBand all provide them).
 
 ## Colour schemes
 
-Click the logo, the waveform icon or the gear icon (top right) to see all 14 color schemes by name; the power icon lights up while Skylift is working on the audio, and to pick a window size. Your choice is saved with your project.
+Click the logo, the waveform icon or the gear icon (top right) to see all 14 color schemes by name; the power icon lights up while Ascend is working on the audio, and to pick a window size. Your choice is saved with your project.
 
 ## Resizing
 
@@ -45,8 +45,8 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 
 ## Presets and dropdowns
 
-- **Every preset is a complete build.** Loading one sets every control (and Snap to Bar). Put Skylift on your master or music bus, press play, press LIFT on (or just after) a bar line: it builds for the preset's length and lands on the 1 of the next bar by itself.
-- There are 100 presets, all 8 bars long and tuned for that (pick another Length for shorter or longer builds: the steps keep their proportions). The Preset dropdown groups them into Essentials, Festival & Big Room, House & Techno, Bass, Dubstep & Trap, Melodic, Trance & Pop, Next-Gen and Tools, with a View All list at the bottom. The Essentials are the go-to builds: a beat repeat that holds beat one of your loop all the way to the drop, cut into 1/4 notes for half the build, then 1/8 for a quarter, then 1/16 and 1/32 for an eighth each (4, 2, 1 and 1 bars in an 8-bar build), a last bar with the low end taken out, a rising filter, a riser, reverb or echo that grows while the stereo image narrows, and an impact on the 1 of the next bar: a boom, a click, a crash and a reverb tail, with the music ducked for a moment under it so it is heard on any speakers. The impact boom is tuned to the song: while the build plays, Skylift listens to the bass and tunes the boom to the root note it hears (DAWs do not tell plugins the key, so it listens instead; if it is unsure, the boom keeps its usual pitch).
+- **Every preset is a complete build.** Loading one sets every control (and Snap to Bar). Put Ascend on your master or music bus, press play, press LIFT on (or just after) a bar line: it builds for the preset's length and lands on the 1 of the next bar by itself.
+- There are 100 presets, all 8 bars long and tuned for that (pick another Length for shorter or longer builds: the steps keep their proportions). The Preset dropdown groups them into Essentials, Festival & Big Room, House & Techno, Bass, Dubstep & Trap, Melodic, Trance & Pop, Next-Gen and Tools, with a View All list at the bottom. The Essentials are the go-to builds: a beat repeat that holds beat one of your loop all the way to the drop, cut into 1/4 notes for half the build, then 1/8 for a quarter, then 1/16 and 1/32 for an eighth each (4, 2, 1 and 1 bars in an 8-bar build), a last bar with the low end taken out, a rising filter, a riser, reverb or echo that grows while the stereo image narrows, and an impact on the 1 of the next bar: a boom, a click, a crash and a reverb tail, with the music ducked for a moment under it so it is heard on any speakers. The impact boom is tuned to the song: while the build plays, Ascend listens to the bass and tunes the boom to the root note it hears (DAWs do not tell plugins the key, so it listens instead; if it is unsure, the boom keeps its usual pitch).
 - The genre categories tune the same parts for each style; Next-Gen holds newer ideas; Tools has single-effect presets (Impact Only, Filter Sweep Only and so on) and a fake-out build that never drops.
 - These are informed starting points based on common build-up technique. They are not copies of any particular producer's sound, and they have not been ranked by any chart or survey.
 - Every effect has its own dropdown so you can mix and match after loading a preset.
@@ -54,10 +54,10 @@ Drag the handle in the bottom-right corner, or click the logo and pick a window 
 
 ## Made for the master bus
 
-- **Transparent when idle.** When nothing is building, dropping or ringing out, Skylift passes your audio through untouched, bit for bit, and skips its effect processing, so it costs almost no CPU. It fades smoothly in and out of the effect.
+- **Transparent when idle.** When nothing is building, dropping or ringing out, Ascend passes your audio through untouched, bit for bit, and skips its effect processing, so it costs almost no CPU. It fades smoothly in and out of the effect.
 - **Never peaks.** While it is working, a lookahead peak limiter keeps the output at or below -0.3 dBFS without clipping or distortion.
 - It reports 1.5 ms of latency for that lookahead; your DAW compensates for it automatically.
-- The sparkle display slows down when Skylift is idle and quiet, to save CPU while the window is open.
+- The sparkle display slows down when Ascend is idle and quiet, to save CPU while the window is open.
 
 ## Controls
 

@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.22)
 
+# Ascend (renamed from Skylift on 2026-12-11; the code and build targets keep the old name).
 # Mac: VST3 + AU.  Windows: VST3.
 # If your macOS is older than 10.15, change GIT_TAG below to 7.0.12.
-project(Skylift VERSION 0.6.0)
+project(Skylift VERSION 0.7.0)
 
 if(APPLE)
     set(PLUGIN_FORMATS VST3 AU)
@@ -21,11 +22,12 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 juce_add_plugin(Skylift
-    COMPANY_NAME "Skylift"
-    PLUGIN_MANUFACTURER_CODE Sklb
-    PLUGIN_CODE Skl1
+    COMPANY_NAME "Ascend"
+    BUNDLE_ID com.ascend.ascend
+    PLUGIN_MANUFACTURER_CODE Ascd
+    PLUGIN_CODE Asc1
     FORMATS ${PLUGIN_FORMATS}
-    PRODUCT_NAME "Skylift"
+    PRODUCT_NAME "Ascend"
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
