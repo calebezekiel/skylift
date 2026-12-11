@@ -5,16 +5,24 @@
 
 namespace
 {
-    // Swoosh versions: noise level and filter sweep, plus one or two rising sine tones
-    struct SwooshDef { float noiseGain, noiseLo, noiseHi; bool noiseHp; float sineGain, sineLo, sineHi, sine2Gain; };
+    // Swoosh versions (0.9: built from the track itself). Each mixes:
+    //  - noise through a rising filter, stereo, breathing with the track's own hits
+    //  - SWELL: the track's own sound (the repeat) through a rising high-pass into a long, bright
+    //    reverb, so the riser is made of the song's notes and grows into the drop
+    //  - ENDLESS RISE: a Shepard tone (octaves gliding up forever, never topping out), pitched
+    //    on the song's root as heard during the build
+    //  - a rising sine (Sub rise only)
+    struct SwooshDef { float noiseGain, noiseLo, noiseHi; bool noiseHp; float sineGain, sineLo, sineHi, sine2Gain;
+                       float swellGain, shepGain; };
     const SwooshDef kSwoosh[6] =
     {
-        { 0.00f,  300.f,  9000.f, false, 0.00f, 300.f, 2400.f, 0.00f }, // Off
-        { 0.60f,  300.f,  9000.f, false, 0.12f, 300.f, 2400.f, 0.00f }, // Noise riser
-        { 0.70f, 1000.f, 10000.f, true,  0.00f, 300.f, 2400.f, 0.00f }, // White wash
-        { 0.15f,  300.f,  9000.f, false, 0.35f, 250.f, 3000.f, 0.00f }, // Siren
-        { 0.10f,  300.f,  9000.f, false, 0.22f, 250.f, 3000.f, 0.18f }, // Dual siren
-        { 0.35f,   80.f,  2500.f, false, 0.45f,  40.f,  400.f, 0.00f }, // Sub rise
+        //  noise  lo      hi      hp     sine  lo     hi      sine2  swell  shepard
+        { 0.00f,  300.f,  9000.f, false, 0.00f, 300.f, 2400.f, 0.00f, 0.00f, 0.00f }, // Off
+        { 0.45f,  400.f, 12000.f, false, 0.00f, 300.f, 2400.f, 0.00f, 0.55f, 0.00f }, // Noise riser (noise + swell)
+        { 0.55f, 1500.f, 14000.f, true,  0.00f, 300.f, 2400.f, 0.00f, 0.75f, 0.00f }, // White wash (air + big swell)
+        { 0.15f,  500.f, 10000.f, false, 0.00f, 250.f, 3000.f, 0.00f, 0.35f, 0.90f }, // Endless rise (Shepard)
+        { 0.25f,  500.f, 12000.f, false, 0.00f, 250.f, 3000.f, 0.00f, 0.60f, 0.58f }, // Endless rise + swell
+        { 0.25f,   80.f,  2500.f, false, 0.45f,  40.f,  400.f, 0.00f, 0.30f, 0.00f }, // Sub rise
     };
 
     // Impact versions. Each is a pitched boom (saturated so small speakers play it too), a click
@@ -51,7 +59,9 @@ namespace
     // the next eighth, then the build's first bar once more straight through (one slice of up to a
     // bar), then the drop. The Build knob by hand: even quarters of 1/4, 1/8, 1/16, 1/32.
     // The last bar of a Lift build has nothing below 300 Hz; the repeat never stops before the drop.
-    struct StepPlan { double s2 = 0, s3 = 0, s4 = 0, cut = 0; int st[4] { 3, 4, 5, 6 }; }; // beats from the build start
+    // A plan is a list of segments: segment k runs from e[k] to e[k + 1] beats into the build with
+    // repeat step st[k].
+    struct StepPlan { int n = 4; double e[9] {}; int st[8] { 3, 4, 5, 6 }; double cut = 1.0e9; };
 
     // the largest of bar / beat / half / quarter beat that fits in x
     inline double gridFor (double x, double barBeats)
@@ -70,30 +80,59 @@ namespace
         return i == 1 ? barBeats : u[i - 1];
     }
 
-    // shape 0 = a Lift build (halving times: 1/2 of the build, 1/4, 1/8, 1/8); shape 2 = even
-    // quarters (the Build knob: each quarter of its travel is one step); shape 1 = late burst (three
-    // quarters on 1/4 notes, then 1/8, 1/16, 1/32 a twelfth each; manual only)
+    // shape 0 = a Lift build; shape 2 = even quarters (the Build knob: each quarter of its travel
+    // is one step); shape 1 = late burst (three quarters on 1/4 notes, then 1/8, 1/16, 1/32 a
+    // twelfth each; manual only).
+    // A Lift build of 8 bars or more (the owner, 2026-12-11): half notes for 4 bars, then the rate
+    // doubles every 2 bars (1/4, 1/8, 1/16, then 1/32 to the end), and the last bar replays the
+    // build's first bar straight through. Shorter builds keep the 8-bar build's proportions: half
+    // notes for half, 1/4 for a quarter, 1/8 for an eighth, then the start once more (the longest
+    // of a bar, 1/2, 1/4, 1/8 that fits the last eighth).
     inline StepPlan makePlan (int shape, double len, double barBeats, bool lowCutBar)
     {
         StepPlan p;
+        auto quarters = [&] (double a, double b, double c)
+        {
+            p.n = 4; p.e[0] = 0.0; p.e[1] = a; p.e[2] = b; p.e[3] = c; p.e[4] = len;
+            p.st[0] = 3; p.st[1] = 4; p.st[2] = 5; p.st[3] = 6;
+        };
         if (shape == 1)
         {
             const double g = gridFor (len / 12.0, barBeats);
-            p.s2 = floorTo (len * 0.75, g); p.s3 = floorTo (len * (0.75 + 1.0 / 12.0), g); p.s4 = floorTo (len * (0.75 + 2.0 / 12.0), g);
+            quarters (floorTo (len * 0.75, g), floorTo (len * (0.75 + 1.0 / 12.0), g), floorTo (len * (0.75 + 2.0 / 12.0), g));
         }
         else if (shape == 2)
         {
             const double g = gridFor (len / 4.0, barBeats);
-            p.s2 = floorTo (len * 0.25, g); p.s3 = floorTo (len * 0.5, g); p.s4 = floorTo (len * 0.75, g);
+            quarters (floorTo (len * 0.25, g), floorTo (len * 0.5, g), floorTo (len * 0.75, g));
+        }
+        else if (len >= 8.0 * barBeats - 1.0e-9)
+        {
+            const double last = len - barBeats; // the straight last bar
+            p.n = 0;
+            double t = 0.0;
+            auto add = [&] (double to, int step)
+            {
+                to = juce::jmin (to, last);
+                if (to <= t + 1.0e-9) return;
+                p.e[p.n] = t; p.st[p.n] = step; ++p.n; t = to;
+            };
+            add (4.0 * barBeats, 2);
+            add (6.0 * barBeats, 3);
+            add (8.0 * barBeats, 4);
+            add (10.0 * barBeats, 5);
+            add (last, 6);
+            p.e[p.n] = last; p.st[p.n] = 1; ++p.n;
+            p.e[p.n] = len;
         }
         else
         {
             const double g = gridFor (len / 8.0, barBeats);
-            p.s2 = floorTo (len * 0.5, g); p.s3 = floorTo (len * 0.75, g); p.s4 = floorTo (len * 0.875, g);
-            // the last step: the build's start once more, the longest slice (up to a bar) that fits
+            const double s4 = floorTo (len * 0.875, g);
             int last = 4;
             for (int k = 1; k <= 4; ++k)
-                if (stepBeats (k, barBeats) <= len - p.s4 + 1.0e-9) { last = k; break; }
+                if (stepBeats (k, barBeats) <= len - s4 + 1.0e-9) { last = k; break; }
+            p.n = 4; p.e[0] = 0.0; p.e[1] = floorTo (len * 0.5, g); p.e[2] = floorTo (len * 0.75, g); p.e[3] = s4; p.e[4] = len;
             p.st[0] = 2; p.st[1] = 3; p.st[2] = 4; p.st[3] = last;
         }
         const double lastBar = len >= 2.0 * barBeats - 1.0e-9 ? barBeats : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
@@ -105,26 +144,27 @@ namespace
     inline int planStep (const StepPlan& p, double pos)
     {
         pos += 1.0e-9;
-        return p.st[pos < p.s2 ? 0 : pos < p.s3 ? 1 : pos < p.s4 ? 2 : 3];
+        int k = 0;
+        while (k + 1 < p.n && pos >= p.e[k + 1]) ++k;
+        return p.st[k];
+    }
+
+    // How far the build has LIFTED (0..1) at `pos` beats of a `len`-beat Lift build: each repeat
+    // step gets an equal share of the rise, so the filter, riser, space and the rest move with
+    // the repeats: slow while they are half notes, faster with every step, steepest at the end.
+    inline float planLift (const StepPlan& p, double pos, double /*len*/)
+    {
+        for (int k = 0; k < p.n; ++k)
+            if (pos < p.e[k + 1] || k == p.n - 1)
+            {
+                const double w = juce::jmax (1.0e-9, p.e[k + 1] - p.e[k]);
+                return (float) juce::jlimit (0.0, 1.0, (k + juce::jlimit (0.0, 1.0, (pos - p.e[k]) / w)) / (double) p.n);
+            }
+        return 1.f;
     }
 
     // Repeat styles that follow the step plan
     inline bool planMode (int mode) { return mode == 1 || mode == 6 || mode == 7; }
-
-    // How far the build has LIFTED (0..1) at `pos` beats of a `len`-beat Lift build: each repeat
-    // step gets an equal quarter of the rise, so the filter, riser, space and the rest move with
-    // the repeats: slow while they are half notes, faster with every step, steepest at the end.
-    inline float planLift (const StepPlan& p, double pos, double len)
-    {
-        const double e[5] = { 0.0, p.s2, p.s3, p.s4, len };
-        for (int k = 0; k < 4; ++k)
-            if (pos < e[k + 1] || k == 3)
-            {
-                const double w = juce::jmax (1.0e-9, e[k + 1] - e[k]);
-                return (float) juce::jlimit (0.0, 1.0, (k + juce::jlimit (0.0, 1.0, (pos - e[k]) / w)) / 4.0);
-            }
-        return 1.f;
-    }
 
     // Older styles (not used by presets): step for a position 0..1 of the repeat part
     inline int legacyStage (int mode, double f)
@@ -214,7 +254,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkyliftProcessor::createLayo
         StringArray { "Off", "Accelerating", "Triplet accelerating", "Steady 1/8", "Steady 1/16", "Steady 1/32",
                       "Late burst", "Accelerating (alt)", "Half-bar accelerating" }, d.rep));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "sType", 1 }, "Swoosh Type",
-        StringArray { "Off", "Noise riser", "White wash", "Siren", "Dual siren", "Sub rise" }, d.swoosh));
+        StringArray { "Off", "Noise riser", "White wash", "Endless rise", "Endless rise + swell", "Sub rise" }, d.swoosh));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "iType", 1 }, "Impact Type",
         StringArray { "Off", "Sub boom", "Boom + crash", "Crash", "Punch", "Deep drop" }, d.impact));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "curve", 1 }, "Curve",
@@ -317,6 +357,14 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     reverb.setParameters (rp);
     reverb.setSampleRate (sr);
     reverb.reset();
+    // Swell reverb (the riser made of the track): long and bright, wet only
+    juce::Reverb::Parameters swp;
+    swp.roomSize = 0.96f; swp.damping = 0.15f; swp.wetLevel = 1.f; swp.dryLevel = 0.f; swp.width = 1.f;
+    swellVerb.setParameters (swp);
+    swellVerb.setSampleRate (sr);
+    swellVerb.reset();
+    for (auto& ph : shepPh) ph = 0.0;
+    shepPos = 0.0; shepRoot = -1; hitEnv = 0.f; hitAvg = 1.0e-4f;
     // Impact reverb: a big hall for the tail after the hit
     juce::Reverb::Parameters ip;
     ip.roomSize = 0.92f; ip.damping = 0.45f; ip.wetLevel = 1.f; ip.dryLevel = 0.f; ip.width = 1.f;
@@ -348,6 +396,8 @@ void SkyliftProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     hpf.prepare (spec);     hpf.setType (juce::dsp::StateVariableTPTFilterType::highpass);
     lpf.prepare (spec);     lpf.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
     bpf.prepare (spec);     bpf.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
+    swellHp.prepare (spec); swellHp.setType (juce::dsp::StateVariableTPTFilterType::highpass);
+    swellHp.setResonance (0.7f); swellHp.setCutoffFrequency (200.f); swellHp.reset();
     noiseF.prepare (spec);  noiseF.setType (juce::dsp::StateVariableTPTFilterType::bandpass);
     punchHp.prepare (spec); punchHp.setType (juce::dsp::StateVariableTPTFilterType::highpass);
     punchHp.setCutoffFrequency (90.f); punchHp.setResonance (0.7f); punchHp.reset();
@@ -498,6 +548,7 @@ void SkyliftProcessor::beginBuild (double startPpq, double lenBeats)
     dropSnapSm.setCurrentAndTargetValue (0.f);
     recPos = -1; // the build's start gets recorded afresh
     resetKeyDetect();
+    shepRoot = -1; // the endless rise takes the new build's root
 }
 
 // LIFT pressed a second time: switch the build off. The effects glide back out (no click, no
@@ -1106,6 +1157,13 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
             riserGain = riserAmt * bs * bs * (1.f - 0.45f * motion);
             noiseF.setCutoffFrequency (juce::jmin (sw.noiseLo * std::pow (sw.noiseHi / sw.noiseLo, bs), maxF));
+            if (sw.swellGain > 0.f)
+                swellHp.setCutoffFrequency (juce::jmin (150.f * std::pow (25.f, bs), maxF)); // 150 Hz .. 3.75 kHz
+            if (sw.shepGain > 0.f && shepRoot < 0 && riserGain > 0.f)
+            {
+                const int r = detectRoot();
+                if (r >= 0) shepRoot = r;
+            }
             sweepFreq = sw.sineLo * std::pow (sw.sineHi / sw.sineLo, bs);
 
             // Space grows with the build: more reverb / echo, narrower stereo
@@ -1126,6 +1184,60 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const float tones = (std::sin ((float) risePhase) * sw.sineGain
                              + std::sin ((float) risePhase2) * sw.sine2Gain) * riserGain;
 
+        // ---- the riser made of the track (0.9) ----
+        float swellOut[kMaxCh] = { 0.f, 0.f }, shep[kMaxCh] = { 0.f, 0.f };
+        float noiseBreath = 1.f;
+        if (riserGain > 0.f && (sw.swellGain > 0.f || sw.noiseGain > 0.f))
+        {
+            // the track's top end, rising: feeds the swell, and its hits make the noise breathe
+            float hp[kMaxCh] = { 0.f, 0.f };
+            for (int c = 0; c < numCh; ++c) hp[c] = swellHp.processSample (c, x[c]);
+            const float a = std::abs (hp[0]) + (numCh > 1 ? std::abs (hp[1]) : 0.f);
+            hitEnv += (a > hitEnv ? 0.05f : 0.0015f) * (a - hitEnv);
+            hitAvg += 0.00005f * (hitEnv - hitAvg);
+            noiseBreath = 0.8f + 0.2f * juce::jlimit (0.f, 2.f, hitEnv / (hitAvg + 1.0e-6f));
+            if (sw.swellGain > 0.f)
+            {
+                float l = hp[0], r = numCh > 1 ? hp[1] : hp[0];
+                swellVerb.processStereo (&l, &r, 1);
+                const float g = riserGain * sw.swellGain;
+                swellOut[0] = l * g;
+                if (numCh > 1) swellOut[1] = r * g;
+            }
+        }
+        if (riserGain > 0.f && sw.shepGain > 0.f)
+        {
+            // ENDLESS RISE: 7 octave-spaced partials glide up together; a bell curve over pitch fades
+            // them in at the bottom and out at the top, so the rise never ends. It speeds up with
+            // the build (an octave every 2 bars at the start, 4x faster at the end).
+            const double spbNow = juce::jmax (1.0, spb);
+            shepPos += (1.0 + 3.0 * bs) / (8.0 * spbNow);
+            if (shepPos >= 1.0)
+            {
+                shepPos -= 1.0;
+                for (int k = 0; k < kShep - 1; ++k) shepPh[k] = shepPh[k + 1];
+                shepPh[kShep - 1] = 0.0;
+            }
+            const int root = shepRoot >= 0 ? shepRoot : 9;
+            const double base = 440.0 * std::pow (2.0, (24 + root - 69) / 12.0); // the root, 2 octaves below middle C's octave
+            float sum = 0.f, sumR = 0.f;
+            for (int k = 0; k < kShep; ++k)
+            {
+                const double oct = k + shepPos;                       // octaves above base
+                const double f = base * std::pow (2.0, oct);
+                shepPh[k] += f / sr;
+                if (shepPh[k] >= 1.0) shepPh[k] -= 1.0;
+                const float d = (float) (oct - 3.5 - 1.5 * bs);       // bell centre climbs with the build (~0.4 kHz -> ~1.5 kHz)
+                const float w = std::exp (-0.5f * d * d / (1.3f * 1.3f));
+                const float ph = (float) shepPh[k] * juce::MathConstants<float>::twoPi;
+                sum  += w * std::sin (ph);
+                sumR += w * std::sin (ph + 0.9f);                     // a little width
+            }
+            const float g = riserGain * sw.shepGain * 0.45f;
+            shep[0] = std::tanh (1.4f * sum * 0.5f) * g;
+            if (numCh > 1) shep[1] = std::tanh (1.4f * sumR * 0.5f) * g;
+        }
+
         float out[kMaxCh] = { 0.f, 0.f };
         float music[kMaxCh] = { 0.f, 0.f };
         for (int c = 0; c < numCh; ++c)
@@ -1145,9 +1257,9 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 default: break;
             }
             const float noise = (riserGain > 0.f && sw.noiseGain > 0.f)
-                ? noiseF.processSample (c, rng.nextFloat() * 2.f - 1.f) * riserGain * sw.noiseGain : 0.f;
+                ? noiseF.processSample (c, rng.nextFloat() * 2.f - 1.f) * riserGain * sw.noiseGain * noiseBreath : 0.f;
             music[c] = y + punch[c];
-            out[c] = noise + tones; // the snare is added after the space (below)
+            out[c] = noise + tones + swellOut[c] + shep[c];
         }
 
         // ---- last bar: nothing below 300 Hz (24 dB/octave), faded in over 2 ms on its line and out

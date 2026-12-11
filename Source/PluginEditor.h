@@ -33,14 +33,27 @@ public:
         menu.addSubMenu ("View All (" + juce::String (kNumPresets) + ")", all);
 
         menu.setLookAndFeel (&getLookAndFeel());
+        ++opens;
         juce::Component::SafePointer<PresetBox> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()),
                             [safe] (int result)
                             {
-                                if (safe != nullptr && result > 0)
-                                    safe->setSelectedId (result);
+                                if (safe != nullptr)
+                                    safe->menuFinished (result);
                             });
     }
+
+    // The menu closed (result 0 = dismissed). The box must be told its menu is gone: ComboBox only
+    // opens a new menu while it thinks none is open, and a custom showPopup has to call hidePopup
+    // itself (0.8 and earlier did not, so the dropdown stopped opening after its first use).
+    void menuFinished (int result)
+    {
+        hidePopup();
+        if (result > 0)
+            setSelectedId (result);
+    }
+
+    int opens = 0; // menus shown (for the PRESET MENU check)
 };
 
 class SkyliftEditor : public juce::AudioProcessorEditor,

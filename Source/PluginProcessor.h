@@ -137,6 +137,13 @@ private:
     int detectRoot() const;
     float crashLp[2] = { 0.f, 0.f }, crashLp2[2] = { 0.f, 0.f }, crashA = 0.3f;
     juce::Reverb impactVerb;
+    // the riser made of the track (0.9): swell reverb, its rising high-pass, the endless rise
+    juce::Reverb swellVerb;
+    juce::dsp::StateVariableTPTFilter<float> swellHp;
+    static constexpr int kShep = 7;
+    double shepPh[kShep] {}, shepPos = 0.0;
+    int shepRoot = -1;
+    float hitEnv = 0.f, hitAvg = 1.0e-4f;
 
     // Input analysis
     float lowState = 0.f, slowPeak = 0.f, smLevel = 0.f, smLow = 0.f, smHigh = 0.f;

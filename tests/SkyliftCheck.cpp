@@ -11,6 +11,7 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
 #include "../Source/Presets.h"
 #include "../Source/Themes.h"
 #include <cstdio>
@@ -184,41 +185,60 @@ namespace
     // ---- THE SPEC of a Lift build, written out here independently of the plugin ----
     // (the owner's demo, 2026-12-11, measured from his audio: an 8-bar build at 120 BPM is 4 bars
     // of half-note slices, 2 of quarter notes, 1 of eighth notes, then the first bar once more
-    // straight through, then the drop; every slice restarts the start of the build.) Times: the
-    // first half, the next quarter, the next eighth, the last eighth (rounded down to a bar, beat,
-    // half or quarter beat: the largest that fits in an eighth of the build). The last slice is
-    // the longest of a bar, 1/2, 1/4, 1/8 that fits in the last eighth. The repeat's first slice is
-    // on beat 3 (the first half note is the track itself). The last bar (the last beat of a 1-bar
-    // build) has nothing below 300 Hz.
-    struct SpecPlan { double s2, s3, s4, cut, len, last; };
+    // straight through, then the drop; every slice restarts the start of the build. The owner,
+    // later the same day: in longer builds, after the first 4 bars the rate doubles every 2 bars.)
+    // So a build of 8 bars or more: half notes for 4 bars, 1/4 for 2, 1/8 for 2, 1/16 for 2, then
+    // 1/32 to the last bar, which replays the first bar straight (each part ends early if the last
+    // bar comes first). Shorter builds: the 8-bar proportions (half, a quarter, an eighth, rounded
+    // down to a bar, beat, half or quarter beat: the largest that fits in an eighth of the build),
+    // then the longest of a bar, 1/2, 1/4, 1/8 that fits the last eighth. The repeat's first slice
+    // is on beat 3. The last bar (the last beat of a 1-bar build) has nothing below 300 Hz.
+    struct SpecPlan { std::vector<double> from, unit; double cut, len; };
     SpecPlan specPlan (int /*rep*/, double len, double barBeats)
     {
+        SpecPlan sp;
+        sp.len = len;
+        const double lastBar = len >= 2.0 * barBeats - 1.0e-9 ? barBeats : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
+        sp.cut = len - lastBar;
+        if (len >= 8.0 * barBeats - 1.0e-9)
+        {
+            const double end = len - barBeats;
+            const double starts[5] = { 0.0, 4.0 * barBeats, 6.0 * barBeats, 8.0 * barBeats, 10.0 * barBeats };
+            const double units[5] = { 2.0, 1.0, 0.5, 0.25, 0.125 };
+            for (int k = 0; k < 5; ++k)
+                if (starts[k] < end - 1.0e-9) { sp.from.push_back (starts[k]); sp.unit.push_back (units[k]); }
+            sp.from.push_back (end); sp.unit.push_back (barBeats);
+            return sp;
+        }
         double g = 0.25;
         for (double c : { barBeats, 1.0, 0.5, 0.25 }) if (len / 8.0 >= c - 1.0e-9) { g = c; break; }
         auto fl = [g] (double x) { return std::floor (x / g + 1.0e-9) * g; };
-        const double lastBar = len >= 2.0 * barBeats - 1.0e-9 ? barBeats : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
         const double s4 = fl (len * 0.875);
         double last = 0.5;
         for (double u : { barBeats, 2.0, 1.0, 0.5 }) if (u <= len - s4 + 1.0e-9) { last = u; break; }
-        return { fl (len * 0.5), fl (len * 0.75), s4, len - lastBar, len, last };
+        sp.from = { 0.0, fl (len * 0.5), fl (len * 0.75), s4 };
+        sp.unit = { 2.0, 1.0, 0.5, last };
+        return sp;
     }
-    // every beat (relative to the build start) where a repeat slice must start: from beat 3 (half
-    // notes, quarter notes, eighth notes, then the last long slice) to the drop
-    // (a slice starts on every line of the step's own division, counted from the build start)
+    // every beat (relative to the build start) where a repeat slice must start: from beat 3, on
+    // every line of the part's own division counted from the build start, to the drop
     std::vector<double> specSliceLines (const SpecPlan& sp)
     {
         std::vector<double> v;
-        const double bounds[5] = { 0.0, sp.s2, sp.s3, sp.s4, sp.len };
-        const double units[4] = { 2.0, 1.0, 0.5, sp.last };
-        for (int k = 0; k < 4; ++k)
-            for (double t = std::ceil (bounds[k] / units[k] - 1.0e-9) * units[k]; t < bounds[k + 1] - 1.0e-9; t += units[k])
+        for (size_t k = 0; k < sp.from.size(); ++k)
+        {
+            const double a = sp.from[k], b = k + 1 < sp.from.size() ? sp.from[k + 1] : sp.len, u = sp.unit[k];
+            for (double t = std::ceil (a / u - 1.0e-9) * u; t < b - 1.0e-9; t += u)
                 if (t >= 2.0 - 1.0e-9) v.push_back (t);
+        }
         return v;
     }
     double specUnitAt (const SpecPlan& sp, double pos)
     {
         pos += 1.0e-9;
-        return pos < sp.s2 ? 2.0 : pos < sp.s3 ? 1.0 : pos < sp.s4 ? 0.5 : sp.last;
+        size_t k = 0;
+        while (k + 1 < sp.from.size() && pos >= sp.from[k + 1]) ++k;
+        return sp.unit[k];
     }
 
     // test-side 4th-order Butterworth filters (RBJ biquads), independent of the plugin's
@@ -1252,6 +1272,9 @@ namespace
                         sc.gain = (k / 3) % 2 == 0 ? 0.5f : 0.9f;
                         sc.seed = (juce::uint32) (1000 + k);
                         sc.name = condName (sc);
+                        if (const char* only = std::getenv ("SKYLIFT_ONLY")) // a quick local look at some runs
+                            if (! sc.name.contains (only) || ! juce::String (kPresets[sc.preset].name).contains (std::getenv ("SKYLIFT_PRESET") ? std::getenv ("SKYLIFT_PRESET") : ""))
+                            { ++k; continue; }
                         st.add (sc, runScenario (sc));
                         ++k;
                     }
@@ -1877,10 +1900,21 @@ int main (int argc, char** argv)
         TestHead head;
         proc.setPlayHead (&head);
         proc.setPlayConfigDetails (2, 2, kRate, kBlock);
-        setChoice (proc, "preset", 1.f);
+        // optional 5th argument: "preset:N" = the whole preset N; "riser:T" = repeat + swoosh type T at 100%
+        const juce::String mode = argc > 5 ? juce::String (argv[5]) : juce::String();
+        const int presetNo = mode.startsWith ("preset:") ? mode.fromFirstOccurrenceOf (":", false, false).getIntValue() : 1;
+        setChoice (proc, "preset", (float) presetNo);
         proc.handleUpdateNowIfNeeded();
-        for (auto id : { "fType", "sType", "iType", "spType" }) setChoice (proc, id, 0.f);
-        setChoice (proc, "rMode", 1.f); setChoice (proc, "repeat", 1.f);
+        if (! mode.startsWith ("preset:"))
+        {
+            for (auto id : { "fType", "sType", "iType", "spType" }) setChoice (proc, id, 0.f);
+            setChoice (proc, "rMode", 1.f); setChoice (proc, "repeat", 1.f);
+            if (mode.startsWith ("riser:"))
+            {
+                setChoice (proc, "sType", (float) mode.fromFirstOccurrenceOf (":", false, false).getIntValue());
+                setChoice (proc, "riser", 1.f);
+            }
+        }
         setChoice (proc, "autoBars", argc > 4 ? juce::String (argv[4]).getFloatValue() : 3.f);
         proc.prepareToPlay (kRate, kBlock);
         proc.apvts.getParameter ("autoStart")->setValueNotifyingHost (1.f);
@@ -2080,6 +2114,65 @@ int main (int argc, char** argv)
     std::printf ("\n%s\n", failures == 0 ? "ALL PRESETS PASSED" : (juce::String (failures) + " PRESET(S) FAILED").toRawUTF8());
 
     // Interface screenshots: preset 1, stopped 60% into its build, in every colour scheme
+    // PRESET MENU (the real interface): click the Preset dropdown with real mouse events, again
+    // and again with Lifts in between. Every click must open the menu, and choosing from it (the
+    // same function the menu calls) must load the preset and leave the box ready for the next
+    // click. (The owner saw the dropdown stop opening after one use: the custom menu never told
+    // the box it had closed.) A test process cannot keep a menu window open, so the menu is
+    // closed by JUCE or by the test after each click.
+    if (want ("presetmenu"))
+    {
+        Result r;
+        SkyliftProcessor proc;
+        runPreset (0, nullptr, &proc, 0.6);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (960, 640);
+        auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+        pump (100);
+        PresetBox* box = nullptr;
+        for (auto* c : ed->getChildren())
+            if (auto* pb = dynamic_cast<PresetBox*> (c)) box = pb;
+        int opened = 0, loaded = 0;
+        const int cycles = 12;
+        if (box == nullptr) r.fail ("preset box not found");
+        for (int k = 0; k < cycles && box != nullptr; ++k)
+        {
+            auto* lift = proc.apvts.getParameter ("autoStart"); // a Lift between uses, like a real session
+            lift->setValueNotifyingHost (lift->getValue() > 0.5f ? 0.f : 1.f);
+            pump (20);
+            const int before = box->opens;
+            const auto centre = box->getLocalBounds().getCentre().toFloat();
+            auto src = juce::Desktop::getInstance().getMainMouseSource();
+            const auto now = juce::Time::getCurrentTime();
+            juce::MouseEvent down (src, centre, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.f, 0.f, 0.f, 0.f, 0.f,
+                                   box, box, now, centre, now, 1, false);
+            juce::MouseEvent up (src, centre, juce::ModifierKeys(), 1.f, 0.f, 0.f, 0.f, 0.f, box, box, now, centre, now, 1, false);
+            box->mouseDown (down);
+            box->mouseUp (up);
+            pump (60);
+            if (box->opens == before) { r.fail ("click " + juce::String (k + 1) + ": the preset menu did not open"); continue; }
+            ++opened;
+            juce::PopupMenu::dismissAllActiveMenus();
+            pump (30);
+            const int want = 1 + (k * 13 + 4) % kNumPresets; // preset number
+            if (k % 3 != 2) box->menuFinished (want + 1);    // chosen (item id = preset + 1)
+            else { box->menuFinished (0); continue; }        // or closed without a choice
+            pump (30);
+            if (box->isPopupActive()) r.fail ("pick " + juce::String (k + 1) + ": the box still thinks its menu is open");
+            if ((int) proc.apvts.getRawParameterValue ("preset")->load() == want
+                && std::abs (proc.apvts.getRawParameterValue ("filter")->load() - kPresets[want - 1].fAmt) < 1.0e-4f)
+                ++loaded;
+            else
+                r.fail ("pick " + juce::String (k + 1) + ": preset " + juce::String (want) + " not loaded");
+        }
+        ed.reset();
+        r.notes << cycles << " real clicks with Lifts in between: menu opened " << opened << " times, " << loaded << " presets loaded";
+        const auto line = juce::String ("PRESET MENU (real clicks)         ") + (r.ok ? "OK    " : "FAIL  ") + r.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! r.ok) ++failures;
+    }
+
     if (want ("ui"))
     {
         SkyliftProcessor proc;
