@@ -68,7 +68,7 @@ private:
     void applyPreset (int index);
 
     static constexpr int kMaxCh = 2;
-    enum { P_build, P_filter, P_repeat, P_riser, P_impact, P_fType, P_rMode, P_sType, P_iType, P_curve, P_snap, P_autoBars, P_autoStart, P_drop, P_snType, P_snare, P_spType, P_space, kNumParams };
+    enum { P_build, P_filter, P_repeat, P_riser, P_impact, P_fType, P_rMode, P_sType, P_iType, P_curve, P_snap, P_autoBars, P_autoStart, P_drop, P_snType, P_snare, P_spType, P_space, P_division, kNumParams };
     std::atomic<float>* prm[kNumParams] {};
 
     double sr = 44100.0;
@@ -89,6 +89,7 @@ private:
     int sliceLen = 0, stage = 0, lastRepeatMode = -1;
     double stutPos = 0.0; // read position in the loop slice (fractional, so the loop can pitch up)
     int captureLen = 0; // length of the phrase grabbed when the repeats started
+    int recPos = -1;    // a Lift build's own start recorded so far into stut (-1: not started)
     bool lastBar = false; // in the last bar of a Lift build: nothing below 300 Hz
     juce::dsp::StateVariableTPTFilter<float> lowCut1, lowCut2, lowCutM1, lowCutM2; // 300 Hz, 24 dB/octave, for the live bar
     juce::SmoothedValue<float> lowCutSm;
@@ -100,7 +101,8 @@ private:
     // Filters and swoosh noise
     juce::dsp::StateVariableTPTFilter<float> hpf, lpf, bpf, noiseF;
 
-    juce::SmoothedValue<float> manualSm, stutMixSm;
+    juce::SmoothedValue<float> manualSm, stutMixSm, dropSnapSm, spaceSendSm;
+    bool dropped = false; // since the last landing, until a new build: the track plays untouched
     juce::Random rng;
     int sliceAge = 0; // samples since the last repeat slice started (slice motion)
 

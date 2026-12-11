@@ -4,7 +4,7 @@
 // in the first bar, and checks that:
 //   - the build starts on the next bar line and drops by itself exactly where it ends
 //   - the beat repeat starts on the first beat of the build (presets that use one)
-//   - the beat repeat starts on beat 2 of the build and speeds up 1/4, 1/8, 1/16, 1/32
+//   - the beat repeat starts on beat 3 of the build: half notes, quarter notes, eighth notes, then the first bar again
 //   - the output never clips past the limiter and never goes NaN / infinite
 // It also writes WAV previews of the first 15 presets and a screenshot of the interface mid-build.
 // Exit code 0 = every check passed.
@@ -182,37 +182,43 @@ namespace
     const int kBarsFor[6] = { 1, 2, 4, 8, 16, 32 };
 
     // ---- THE SPEC of a Lift build, written out here independently of the plugin ----
-    // (the owner's reference, 2026-12-11: an 8-bar build is 4 bars of 1/4 repeats, 2 of 1/8, 1 of
-    // 1/16, 1 of 1/32.) A build of `len` beats hears beat one, then holds it to the drop, cut into
-    // 1/4 notes for the first half, 1/8 for the next quarter, 1/16 and 1/32 for an eighth each
-    // (rounded down to a bar, beat, half or quarter beat: the largest that fits in an eighth of the
-    // build). The repeat's first slice is beat 2. The last bar (the last beat of a 1-bar build) has
-    // nothing below 300 Hz.
-    struct SpecPlan { double s2, s3, s4, cut, len; };
+    // (the owner's demo, 2026-12-11, measured from his audio: an 8-bar build at 120 BPM is 4 bars
+    // of half-note slices, 2 of quarter notes, 1 of eighth notes, then the first bar once more
+    // straight through, then the drop; every slice restarts the start of the build.) Times: the
+    // first half, the next quarter, the next eighth, the last eighth (rounded down to a bar, beat,
+    // half or quarter beat: the largest that fits in an eighth of the build). The last slice is
+    // the longest of a bar, 1/2, 1/4, 1/8 that fits in the last eighth. The repeat's first slice is
+    // on beat 3 (the first half note is the track itself). The last bar (the last beat of a 1-bar
+    // build) has nothing below 300 Hz.
+    struct SpecPlan { double s2, s3, s4, cut, len, last; };
     SpecPlan specPlan (int /*rep*/, double len, double barBeats)
     {
         double g = 0.25;
         for (double c : { barBeats, 1.0, 0.5, 0.25 }) if (len / 8.0 >= c - 1.0e-9) { g = c; break; }
         auto fl = [g] (double x) { return std::floor (x / g + 1.0e-9) * g; };
         const double lastBar = len >= 2.0 * barBeats - 1.0e-9 ? barBeats : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
-        return { fl (len * 0.5), fl (len * 0.75), fl (len * 0.875), len - lastBar, len };
+        const double s4 = fl (len * 0.875);
+        double last = 0.5;
+        for (double u : { barBeats, 2.0, 1.0, 0.5 }) if (u <= len - s4 + 1.0e-9) { last = u; break; }
+        return { fl (len * 0.5), fl (len * 0.75), s4, len - lastBar, len, last };
     }
-    // every beat (relative to the build start) where a repeat slice must start: beat one is heard,
-    // then slices from beat 2 (1, 2, 4, then 8 per beat on the step plan) to the drop
+    // every beat (relative to the build start) where a repeat slice must start: from beat 3 (half
+    // notes, quarter notes, eighth notes, then the last long slice) to the drop
+    // (a slice starts on every line of the step's own division, counted from the build start)
     std::vector<double> specSliceLines (const SpecPlan& sp)
     {
         std::vector<double> v;
         const double bounds[5] = { 0.0, sp.s2, sp.s3, sp.s4, sp.len };
-        const double units[4] = { 1.0, 0.5, 0.25, 0.125 };
+        const double units[4] = { 2.0, 1.0, 0.5, sp.last };
         for (int k = 0; k < 4; ++k)
-            for (double t = bounds[k]; t < bounds[k + 1] - 1.0e-9; t += units[k])
-                if (t >= 1.0 - 1.0e-9) v.push_back (t);
+            for (double t = std::ceil (bounds[k] / units[k] - 1.0e-9) * units[k]; t < bounds[k + 1] - 1.0e-9; t += units[k])
+                if (t >= 2.0 - 1.0e-9) v.push_back (t);
         return v;
     }
     double specUnitAt (const SpecPlan& sp, double pos)
     {
         pos += 1.0e-9;
-        return pos < sp.s2 ? 1.0 : pos < sp.s3 ? 0.5 : pos < sp.s4 ? 0.25 : 0.125;
+        return pos < sp.s2 ? 2.0 : pos < sp.s3 ? 1.0 : pos < sp.s4 ? 0.5 : sp.last;
     }
 
     // test-side 4th-order Butterworth filters (RBJ biquads), independent of the plugin's
@@ -368,7 +374,7 @@ namespace
             {
                 const double at = (pos + n - 1) / kSpb - startPpq;
                 const float ru = proc->repeatUnitNow.load();
-                if (planRepeat && at >= 1.0 && at < dropPpq - startPpq - 1.0e-9)
+                if (planRepeat && at >= 2.0 && at < dropPpq - startPpq - 1.0e-9)
                 {
                     const double want = specUnitAt (sp, at);
                     if (std::abs (ru - want) > 1.0e-6)
@@ -377,8 +383,8 @@ namespace
                                                                  + juce::String (4.0 / want, 0) + " at beat " + juce::String (at, 3);
                     }
                 }
-                // the repeat must stay in the mix from its first slice (beat 2) to the drop
-                if (hasRepeat && (pos / kSpb) - startPpq > 1.0 + 1.0e-9 && at < dropPpq - startPpq - 1.0e-9 && proc->repeatStage.load() == 0) ++liveRepeatBlocks;
+                // the repeat must stay in the mix from its first slice (beat 3) to the drop
+                if (hasRepeat && (pos / kSpb) - startPpq > 2.0 + 1.0e-9 && at < dropPpq - startPpq - 1.0e-9 && proc->repeatStage.load() == 0) ++liveRepeatBlocks;
             }
             cpuSeconds += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
             minGain = std::min (minGain, proc->limiterMinGain.load());
@@ -457,7 +463,7 @@ namespace
         // beat repeat: the first loop starts one slice into the build (it has to hear the phrase first)
         if (pr.rep != 0 && pr.rAmt > 0.f)
         {
-            const double expect = startPpq + 1.0; // it hears beat one first, then holds it
+            const double expect = startPpq + 2.0; // it plays the first half note, then repeats it
             if (firstStage < 0) res.fail ("repeat never started");
             else if (firstStage > expect + 2.0 * blockBeats)
                 res.fail ("repeat started late at beat " + juce::String (firstStage, 2) + " (expected " + juce::String (expect, 2) + ")");
@@ -1056,7 +1062,7 @@ namespace
         for (const auto& r : bypassRanges)
             if (diffMax (r.first, r.second) != 0.f) { res.fail ("host bypass is not the dry track in time"); break; }
 
-        // ---- beat repeat: every slice starts on the grid, inside the build, the first on beat 2 ----
+        // ---- beat repeat: every slice starts on the grid, inside the build, the first on beat 3 ----
         const auto& pr0 = kPresets[sc.preset];
         const bool hasRep = pr0.rep != 0 && pr0.rAmt > 0.f;
         res.slices = (int) hits.size();
@@ -1081,15 +1087,15 @@ namespace
             if (! firstChecked)
             {
                 firstChecked = true;
-                if (! retro && hasRep && ! (hp >= start + 1.0 - 1.0e-9 && hp - (start + 1.0) <= std::abs (ppsH) * 1.0001))
-                    res.fail ("repeat did not start on beat 2 of the build (first slice at beat " + juce::String (hp - start, 4) + ")");
+                if (! retro && hasRep && sc.bypassFrac < 0.0 && ! (hp >= start + 2.0 - 1.0e-9 && hp - (start + 2.0) <= std::abs (ppsH) * 1.0001))
+                    res.fail ("repeat did not start on beat 3 of the build (first slice at beat " + juce::String (hp - start, 4) + ")");
             }
         }
-        if (hasRep && expectLand && hits.empty())
+        if (hasRep && expectLand && hits.empty() && ! jumpDone)
             res.fail ("repeat never played");
 
-        // ---- the repeat pattern is exactly the spec: 1, 2, 4, 8 slices per beat on the step plan,
-        // from beat 2 to the drop, nothing else ----
+        // ---- the repeat pattern is exactly the spec: half notes, quarter notes, eighth notes, then
+        // the last long slice, from beat 3 to the drop, nothing else ----
         const SpecPlan sp = specPlan (pr0.rep, len, barBeats);
         const bool cleanRun = expectLand && ! retro && ! jumpDone && sc.presetFrac < 0.0 && sc.bypassFrac < 0.0;
         if (cleanRun && hasRep && ! hits.empty())
@@ -1109,7 +1115,7 @@ namespace
                 if (firstBad.isEmpty()) firstBad = "missing slice at beat " + juce::String (l, 4);
             }
             if (matched != (int) lines.size() || hits.size() != lines.size())
-                res.fail ("repeat pattern is not 1/4-1/8-1/16-1/32 on the steps: " + juce::String (matched) + "/" + juce::String ((int) lines.size())
+                res.fail ("repeat pattern is not 1/2-1/4-1/8-then the first bar on the steps: " + juce::String (matched) + "/" + juce::String ((int) lines.size())
                           + " slices where expected, " + juce::String ((int) hits.size()) + " played (" + firstBad + ")");
         }
 
@@ -1425,105 +1431,233 @@ namespace
         return res;
     }
 
-    // BEAT ONE HELD TO THE DROP (what you hear): the club loop has a clap on beats 2 and 4 and none on
-    // beat one. While the repeat holds beat one, every beat must sound alike (no clap comes back);
-    // in the live bar the claps on 2 and 4 must be back (it is the loop itself, not a frozen
-    // slice). Bright energy (above 3 kHz) in the first 40 ms of each beat of the output; snare,
-    // swoosh, space and impact off so only the music is measured.
+    // BUILD START HELD (what you hear, the owner's demo): with only the repeat on, every slice must
+    // be the start of the build itself, sample for sample: the output at t equals the input at
+    // (build start + time since the slice started), from the repeat's entry to the last bar
+    // (residual under -30 dB). The last bar (with its 300 Hz cut) must replay the build's first
+    // bar: it must match the same reconstruction high-passed at 300 Hz (correlation over 0.9).
     Result checkBeatOne()
     {
         Result res;
         int runs = 0;
-        double worstHold = -99.0, worstLive = 99.0;
-        std::vector<int> picks;
-        for (int rep : { 1, 6 })
-            for (int i = 0; i < kNumPresets; ++i)
-                if (kPresets[i].rep == rep && kPresets[i].rAmt > 0.f) { picks.push_back (i); break; }
-        for (int pi : picks)
-            for (int li : { 2, 3 }) // 4 and 8 bars
-            {
-                ++runs;
-                setRate (48000.0, 128.0);
-                gLoopKind = 0; gInputGain = 0.5f;
-                SkyliftProcessor proc;
-                TestHead head;
-                proc.setPlayHead (&head);
-                proc.setPlayConfigDetails (2, 2, kRate, kBlock);
-                setChoice (proc, "preset", (float) (pi + 1));
-                proc.handleUpdateNowIfNeeded();
-                proc.prepareToPlay (kRate, kBlock);
-                setChoice (proc, "autoBars", (float) li);
-                for (auto* id : { "snType", "sType", "spType", "iType", "fType" }) setChoice (proc, id, 0.f);
-                setChoice (proc, "repeat", 1.f);
-                const int lat = proc.getLatencySamples();
-                const double startPpq = 4.0, len = kBarsFor[li] * 4.0, land = startPpq + len;
-                const SpecPlan sp = specPlan (kPresets[pi].rep, len, 4.0);
-                const juce::int64 total = (juce::int64) std::llround ((land + 1.0) * kSpb) + lat;
-                std::vector<float> out;
-                juce::AudioBuffer<float> buf (2, kBlock);
-                juce::MidiBuffer midi;
-                buf.setSize (2, 0, false, false, true);
-                proc.processBlock (buf, midi);
-                bool pressed = false;
-                for (juce::int64 pos = 0; pos < total; pos += kBlock)
+        double worstRes = -999.0, worstCorr = 1.0;
+        for (double sr : { 44100.0, 96000.0 })
+            for (double bpm : { 128.0, 95.0 })
+                for (int li : { 0, 1, 2, 3, 4 }) // 1, 2, 4, 8, 16 bars
                 {
-                    const double ppq = (double) pos / kSpb;
-                    if (! pressed && ppq >= 2.0)
+                    ++runs;
+                    setRate (sr, bpm);
+                    gLoopKind = 0; gInputGain = 0.5f;
+                    SkyliftProcessor proc;
+                    TestHead head;
+                    proc.setPlayHead (&head);
+                    proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+                    setChoice (proc, "preset", 1.f);
+                    proc.handleUpdateNowIfNeeded();
+                    proc.prepareToPlay (kRate, kBlock);
+                    setChoice (proc, "autoBars", (float) li);
+                    for (auto* id : { "sType", "spType", "iType", "fType" }) setChoice (proc, id, 0.f);
+                    setChoice (proc, "repeat", 1.f); setChoice (proc, "rMode", 1.f);
+                    const int lat = proc.getLatencySamples();
+                    const double startPpq = 4.0, len = kBarsFor[li] * 4.0, land = startPpq + len;
+                    const SpecPlan sp = specPlan (1, len, 4.0);
+                    const auto lines = specSliceLines (sp);
+                    const juce::int64 total = (juce::int64) std::llround ((land + 0.5) * kSpb) + lat + kBlock;
+                    std::vector<float> in, out;
+                    juce::AudioBuffer<float> buf (2, kBlock);
+                    juce::MidiBuffer midi;
+                    bool pressed = false;
+                    for (juce::int64 pos = 0; pos < total; pos += kBlock)
                     {
-                        auto* a = proc.apvts.getParameter ("autoStart");
-                        a->setValueNotifyingHost (a->getValue() > 0.5f ? 0.f : 1.f);
-                        pressed = true;
+                        const double ppq = (double) pos / kSpb;
+                        if (! pressed && ppq >= 2.0) { proc.apvts.getParameter ("autoStart")->setValueNotifyingHost (1.f); pressed = true; }
+                        makeLoop (buf, (int) pos);
+                        for (int k = 0; k < kBlock; ++k) in.push_back (buf.getSample (0, k));
+                        head.ppq = ppq; head.playing = true;
+                        proc.processBlock (buf, midi);
+                        for (int k = 0; k < kBlock; ++k) out.push_back (buf.getSample (0, k));
                     }
-                    buf.setSize (2, kBlock, false, false, true);
-                    makeLoop (buf, (int) pos);
-                    head.ppq = ppq; head.playing = true;
-                    proc.processBlock (buf, midi);
-                    for (int s = 0; s < kBlock; ++s) out.push_back (buf.getSample (0, s));
+                    // (the first sample on or after a line: where the plugin sees the line)
+                    auto lineSample = [&] (double ppq) { return (juce::int64) std::ceil (ppq * kSpb - 1.0e-6); };
+                    const juce::int64 s0 = lineSample (startPpq);
+                    auto expectAt = [&] (juce::int64 t) -> double // t in samples (input time)
+                    {
+                        const double tb = (double) t / kSpb - startPpq;
+                        double ls = -1.0;
+                        for (double l : lines) if (l <= tb + 1.0e-9) ls = l;
+                        if (ls < 0.0) return in[(size_t) t];
+                        return in[(size_t) (s0 + (t - lineSample (startPpq + ls)))];
+                    };
+                    const juce::int64 a = s0, cut = (juce::int64) std::llround ((startPpq + sp.cut) * kSpb),
+                                      e = (juce::int64) std::llround (land * kSpb);
+                    double r = 0.0, d = 0.0;
+                    for (juce::int64 t = a; t < std::min (cut, e); ++t)
+                    {
+                        const double x = expectAt (t), y = out[(size_t) (t + lat)];
+                        r += (x - y) * (x - y); d += x * x;
+                    }
+                    const double rdb = d > 0.0 ? 10.0 * std::log10 ((r + 1.0e-20) / d) : -999.0;
+                    worstRes = std::max (worstRes, rdb);
+                    const juce::String nm = juce::String (kRate / 1000.0, 1) + " kHz, " + juce::String ((int) bpm) + " BPM, "
+                                            + juce::String (kBarsFor[li]) + " bars: ";
+                    if (rdb > -30.0) res.fail (nm + "the slices are not the start of the build (residual " + juce::String (rdb, 1) + " dB)");
+                    if (cut < e)
+                    {
+                        // (the music is cut at 300 Hz before the level makeup and the whole output again)
+                        Filter4 hp (true, 300.0, kRate), hp2 (true, 300.0, kRate);
+                        for (juce::int64 t = cut - (juce::int64) kSpb; t < cut; ++t) hp2.run (hp.run (expectAt (t))); // settle
+                        double xy = 0.0, xx = 0.0, yy = 0.0;
+                        for (juce::int64 t = cut; t < e; ++t)
+                        {
+                            const double x = hp2.run (hp.run (expectAt (t))), y = out[(size_t) (t + lat)];
+                            if (t < cut + (juce::int64) (0.01 * kRate)) continue; // the cut's 2 ms fade
+                            xy += x * y; xx += x * x; yy += y * y;
+                        }
+                        const double corr = xy / std::sqrt (xx * yy + 1.0e-30);
+                        worstCorr = std::min (worstCorr, corr);
+                        if (corr < 0.9) res.fail (nm + "the last bar is not the build's start (correlation " + juce::String (corr, 3) + ")");
+                    }
                 }
-                proc.setPlayHead (nullptr);
-                Filter4 hp (true, 3000.0, kRate);
-                std::vector<double> bright (out.size());
-                for (size_t i = 0; i < out.size(); ++i) bright[i] = hp.run (out[i]);
-                auto beatE = [&] (double beat)
-                {
-                    const juce::int64 a = (juce::int64) std::llround (beat * kSpb) + lat, n = (juce::int64) (0.04 * kRate);
-                    double e = 0.0;
-                    for (juce::int64 i = a; i < a + n && i < (juce::int64) bright.size(); ++i) e += bright[(size_t) i] * bright[(size_t) i];
-                    return e + 1.0e-12;
-                };
-                // ratio (dB) of the clap beats (2 and 4) to the others (1 and 3) over [from, to)
-                auto clapDb = [&] (double from, double to)
-                {
-                    double clap = 0.0, other = 0.0;
-                    for (double bt = std::ceil (from - 1.0e-9); bt < to - 1.0e-9; bt += 1.0)
-                        (((int) bt % 2) == 1 ? clap : other) += beatE (bt);
-                    return 10.0 * std::log10 (clap / other);
-                };
-                const double hold = clapDb (startPpq + 1.0, land);
-                const double live = 99.0; // (no live bar any more: the repeat holds to the drop)
-                juce::ignoreUnused (sp);
-                worstHold = std::max (worstHold, hold);
-                worstLive = std::min (worstLive, live);
-                const juce::String nm = juce::String (kPresets[pi].name) + ", " + juce::String (kBarsFor[li]) + " bars: ";
-                if (hold > 3.0)
-                {
-                    juce::String dbg;
-                    for (double bt = startPpq; bt < land; bt += 1.0) dbg << juce::String (10.0 * std::log10 (beatE (bt)), 0) << " ";
-                    res.fail (nm + "per-beat dB: " + dbg);
-                }
-                if (hold > 3.0) res.fail (nm + "the repeat does not hold beat one (claps " + juce::String (hold, 1) + " dB louder on 2 and 4)");
-
-            }
+        setRate (48000.0, 128.0);
         gLoopKind = 0;
-        juce::ignoreUnused (worstLive);
-        res.notes << runs << " runs: beat one is held from beat 2 to the drop: the claps on 2 and 4 never come back (worst "
-                  << juce::String (worstHold, 1) << " dB)";
+        res.notes << runs << " runs (2 rates x 2 tempos x 1-16 bars): every slice is the start of the build (worst residual "
+                  << juce::String (worstRes, 1) << " dB), the last bar replays it (worst correlation " << juce::String (worstCorr, 3) << ")";
         return res;
     }
 
     // NaN / INF IN: a broken plugin before Skylift sends NaN and infinite samples mid-build. The
     // output must stay finite, the build must still land on its sample, and once it has rung out
     // the output must be the input again, bit for bit.
+    // CLEAN DROP: on the 1 the build lets go at once. With the impact off, the output from 1 ms after
+    // the drop must be the untouched track (no filter, makeup, echo or reverb tail, repeat or
+    // limiter release left over): residual at least 40 dB under the track over the next half beat.
+    // Every preset, on a normal and a hot master.
+    Result checkCleanDrop()
+    {
+        Result res;
+        double worst = -999.0; juce::String worstName;
+        int runs = 0;
+        for (int i = 0; i < kNumPresets; ++i)
+        {
+            // (every preset lands, with or without an impact)
+            for (float gain : { 0.5f, 0.9f })
+            {
+                setRate (48000.0, 128.0);
+                gLoopKind = 2; gInputGain = gain;
+                SkyliftProcessor proc;
+                TestHead head;
+                proc.setPlayHead (&head);
+                proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+                setChoice (proc, "preset", (float) (i + 1));
+                proc.handleUpdateNowIfNeeded();
+                proc.prepareToPlay (kRate, kBlock);
+                setChoice (proc, "impact", 0.f);
+                const int lat = proc.getLatencySamples();
+                const double land = 4.0 + 16.0; // pressed in bar 1, 4-bar build from bar 2
+                const juce::int64 a = (juce::int64) std::llround (land * kSpb) + (juce::int64) (0.001 * kRate),
+                                  e = (juce::int64) std::llround ((land + 0.5) * kSpb);
+                std::vector<float> inL, inR, outL, outR;
+                juce::AudioBuffer<float> buf (2, kBlock);
+                juce::MidiBuffer midi;
+                bool pressed = false;
+                for (juce::int64 pos = 0; pos < e + lat + kBlock; pos += kBlock)
+                {
+                    const double ppq = (double) pos / kSpb;
+                    if (! pressed && ppq >= 2.0) { proc.apvts.getParameter ("autoStart")->setValueNotifyingHost (1.f); pressed = true; }
+                    makeLoop (buf, (int) pos);
+                    for (int s = 0; s < kBlock; ++s) { inL.push_back (buf.getSample (0, s)); inR.push_back (buf.getSample (1, s)); }
+                    head.ppq = ppq; head.playing = true;
+                    proc.processBlock (buf, midi);
+                    for (int s = 0; s < kBlock; ++s) { outL.push_back (buf.getSample (0, s)); outR.push_back (buf.getSample (1, s)); }
+                }
+                double dry = 0.0, resid = 0.0;
+                for (juce::int64 k = a; k < e; ++k)
+                {
+                    const double dl = inL[(size_t) k] - outL[(size_t) (k + lat)], dr = inR[(size_t) k] - outR[(size_t) (k + lat)];
+                    resid += dl * dl + dr * dr;
+                    dry += (double) inL[(size_t) k] * inL[(size_t) k] + (double) inR[(size_t) k] * inR[(size_t) k];
+                }
+                const double db = 10.0 * std::log10 ((resid + 1.0e-20) / (dry + 1.0e-20));
+                ++runs;
+                if (db > worst) { worst = db; worstName = juce::String (kPresets[i].name) + (gain > 0.8f ? " (hot)" : ""); }
+                if (db > -40.0) res.fail (juce::String (kPresets[i].name) + (gain > 0.8f ? " (hot)" : "") + ": build left over the drop, "
+                                          + juce::String (db, 1) + " dB");
+            }
+        }
+        gLoopKind = 0; gInputGain = 0.5f;
+        res.notes << runs << " drops: the track is back untouched 1 ms after the 1 (worst residual " << juce::String (worst, 1)
+                  << " dB, " << worstName << ")";
+        return res;
+    }
+
+    // PRESETS AFTER LIFTS: lift several times in a row (each build lands), then change presets:
+    // every preset change must still load its settings (the owner saw presets stop changing).
+    Result checkPresetsAfterLifts()
+    {
+        Result res;
+        setRate (48000.0, 128.0);
+        gLoopKind = 0; gInputGain = 0.5f;
+        SkyliftProcessor proc;
+        TestHead head;
+        proc.setPlayHead (&head);
+        proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+        setChoice (proc, "preset", 1.f);
+        proc.handleUpdateNowIfNeeded();
+        proc.prepareToPlay (kRate, kBlock);
+        if ((int) proc.apvts.getRawParameterValue ("autoBars")->load() != 2) res.fail ("the default Length is not 4 bars");
+        setChoice (proc, "autoBars", 3.f); // 8 bars: it must stay through every preset change
+        juce::AudioBuffer<float> buf (2, kBlock);
+        juce::MidiBuffer midi;
+        auto* lift = proc.apvts.getParameter ("autoStart");
+        double ppq = 0.0;
+        int lands = 0, wrong = 0, checked = 0, lengthLost = 0;
+        const int drops0 = proc.dropCount.load();
+        for (int cycle = 0; cycle < 6; ++cycle)
+        {
+            lift->beginChangeGesture();
+            lift->setValueNotifyingHost (lift->getValue() > 0.5f ? 0.f : 1.f);
+            lift->endChangeGesture();
+            const int before = proc.dropCount.load();
+            for (int b = 0; b < (int) (40.0 * kSpb / kBlock); ++b) // long enough for any length to land
+            {
+                makeLoop (buf, (int) std::lround (ppq * kSpb));
+                head.ppq = ppq; head.playing = true;
+                proc.processBlock (buf, midi);
+                ppq += kBlock / kSpb;
+                if (proc.dropCount.load() != before) break;
+            }
+            if (proc.dropCount.load() != before) ++lands;
+            else res.fail ("Lift " + juce::String (cycle + 1) + " did not land");
+            // change preset mid-song, the way the dropdown does it, and check it loaded
+            const int target = 1 + (cycle * 17 + 5) % kNumPresets;
+            auto* pp = proc.apvts.getParameter ("preset");
+            pp->beginChangeGesture();
+            pp->setValueNotifyingHost (pp->convertTo0to1 ((float) target));
+            pp->endChangeGesture();
+            proc.handleUpdateNowIfNeeded();
+            const auto& pr = kPresets[target - 1];
+            ++checked;
+            auto val = [&] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
+            if ((int) val ("fType") != pr.filt || (int) val ("rMode") != pr.rep || (int) val ("iType") != pr.impact
+                || std::abs (val ("filter") - pr.fAmt) > 1.0e-4f || std::abs (val ("space") - pr.spAmt) > 1.0e-4f)
+                ++wrong;
+            if ((int) val ("autoBars") != 3) ++lengthLost;
+            for (int b = 0; b < (int) (4.0 * kSpb / kBlock); ++b)
+            {
+                makeLoop (buf, (int) std::lround (ppq * kSpb));
+                head.ppq = ppq; head.playing = true;
+                proc.processBlock (buf, midi);
+                ppq += kBlock / kSpb;
+            }
+        }
+        if (lands != 6) res.fail ("only " + juce::String (lands) + " of 6 lifts landed");
+        if (wrong > 0) res.fail (juce::String (wrong) + " of " + juce::String (checked) + " preset changes did not load");
+        if (lengthLost > 0) res.fail ("a preset change reset the Length " + juce::String (lengthLost) + " times");
+        res.notes << "default Length 4 bars; 6 lifts in a row (" << (proc.dropCount.load() - drops0) << " drops), then " << checked
+                  << " preset changes: all loaded and the Length (8 bars) kept";
+        return res;
+    }
+
     // KNOB DIVISIONS: the Build knob picks the repeat division by where it sits (each quarter of
     // its travel is one step: 1/4, 1/8, 1/16, 1/32, as the ring is labelled), and a parked knob
     // holds that division for as long as it is left there: 32 bars here, repeat running all the way.
@@ -1572,6 +1706,31 @@ namespace
             if (off > 0) res.fail (name + ": the repeat stopped in " + juce::String (off) + " blocks");
             if (std::abs (slices - expected) > 2) res.fail (name + ": " + juce::String (slices) + " slices in 30 bars, expected " + juce::String (expected));
             res.notes << name << " = 1/" << juce::String (4.0 / want[k], 0) << " (" << slices << " slices); ";
+        }
+        // a fixed Division overrides Auto: 1/16 with the ring at 15% (Auto would be 1/4)
+        {
+            setRate (48000.0, 128.0);
+            SkyliftProcessor proc;
+            TestHead head;
+            proc.setPlayHead (&head);
+            proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+            setChoice (proc, "preset", 1.f);
+            proc.handleUpdateNowIfNeeded();
+            proc.prepareToPlay (kRate, kBlock);
+            setChoice (proc, "division", 5.f); // 1/16
+            proc.apvts.getParameter ("build")->setValueNotifyingHost (0.15f);
+            juce::AudioBuffer<float> buf (2, kBlock);
+            juce::MidiBuffer midi;
+            int wrong = 0;
+            for (juce::int64 pos = 0; pos < (juce::int64) (32.0 * kSpb); pos += kBlock)
+            {
+                makeLoop (buf, (int) pos);
+                head.ppq = (double) pos / kSpb; head.playing = true;
+                proc.processBlock (buf, midi);
+                if (head.ppq >= 8.0 && std::abs (proc.repeatUnitNow.load() - 0.25f) > 1.0e-6f) ++wrong;
+            }
+            if (wrong > 0) res.fail ("Division 1/16 not held in " + juce::String (wrong) + " blocks");
+            res.notes << "Division 1/16 at 15% = 1/16; ";
         }
         res.notes << "each division held for 30 bars with the repeat running throughout";
         return res;
@@ -1704,6 +1863,45 @@ namespace
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    // tool: SkyliftCheck --render-demo in.wav out.wav [bars-choice]: plays a 120 BPM loop through an
+    // 8-bar Lift with only the beat repeat on (to compare against the owner's demo)
+    if (argc > 3 && juce::String (argv[1]) == "--render-demo")
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> rd (wav.createReaderFor (new juce::FileInputStream (juce::File (argv[2])), true));
+        if (rd == nullptr) return 2;
+        juce::AudioBuffer<float> src (2, (int) rd->lengthInSamples);
+        rd->read (&src, 0, src.getNumSamples(), 0, true, true);
+        setRate (rd->sampleRate, 120.0);
+        SkyliftProcessor proc;
+        TestHead head;
+        proc.setPlayHead (&head);
+        proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+        setChoice (proc, "preset", 1.f);
+        proc.handleUpdateNowIfNeeded();
+        for (auto id : { "fType", "sType", "iType", "spType" }) setChoice (proc, id, 0.f);
+        setChoice (proc, "rMode", 1.f); setChoice (proc, "repeat", 1.f);
+        setChoice (proc, "autoBars", argc > 4 ? juce::String (argv[4]).getFloatValue() : 3.f);
+        proc.prepareToPlay (kRate, kBlock);
+        proc.apvts.getParameter ("autoStart")->setValueNotifyingHost (1.f);
+        const int lat = proc.getLatencySamples();
+        const int total = (int) std::lround (40.0 * kSpb) + lat;
+        juce::AudioBuffer<float> out (2, total), buf (2, kBlock);
+        juce::MidiBuffer midi;
+        for (int pos = 0; pos + kBlock <= total; pos += kBlock)
+        {
+            for (int c = 0; c < 2; ++c)
+                for (int k = 0; k < kBlock; ++k)
+                    buf.setSample (c, k, src.getSample (c, (pos + k) % juce::jmin (src.getNumSamples(), (int) std::lround (16.0 * kSpb))));
+            head.ppq = pos / kSpb; head.playing = true;
+            proc.processBlock (buf, midi);
+            for (int c = 0; c < 2; ++c)
+                for (int k = 0; k < kBlock; ++k)
+                    if (pos + k - lat >= 0) out.setSample (c, pos + k - lat, buf.getSample (c, k));
+        }
+        writeWav (juce::File (argv[3]), out);
+        return 0;
+    }
     const juce::File outDir = juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "check-output");
     outDir.createDirectory();
     outDir.getChildFile ("previews").createDirectory();
@@ -1777,10 +1975,26 @@ int main (int argc, char** argv)
     if (want ("beatone"))
     {
         auto b1 = checkBeatOne();
-        const auto line = juce::String ("BEAT ONE HELD TO THE DROP          ") + (b1.ok ? "OK    " : "FAIL  ") + b1.notes;
+        const auto line = juce::String ("BUILD START HELD TO THE DROP       ") + (b1.ok ? "OK    " : "FAIL  ") + b1.notes;
         std::printf ("\n%s\n", line.toRawUTF8());
         report << line << "\n";
         if (! b1.ok) ++failures;
+    }
+    if (want ("cleandrop"))
+    {
+        auto cd = checkCleanDrop();
+        const auto line = juce::String ("CLEAN DROP (track back on the 1)  ") + (cd.ok ? "OK    " : "FAIL  ") + cd.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! cd.ok) ++failures;
+    }
+    if (want ("liftpresets"))
+    {
+        auto lp = checkPresetsAfterLifts();
+        const auto line = juce::String ("PRESETS AFTER LIFTS               ") + (lp.ok ? "OK    " : "FAIL  ") + lp.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! lp.ok) ++failures;
     }
     if (want ("knob"))
     {

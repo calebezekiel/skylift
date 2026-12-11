@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Ascend (renamed from Skylift on 2026-12-11; the code and build targets keep the old name).
 # Mac: VST3 + AU.  Windows: VST3.
 # If your macOS is older than 10.15, change GIT_TAG below to 7.0.12.
-project(Skylift VERSION 0.7.0)
+project(Skylift VERSION 0.8.0)
 
 if(APPLE)
     set(PLUGIN_FORMATS VST3 AU)

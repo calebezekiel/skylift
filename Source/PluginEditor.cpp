@@ -3,7 +3,7 @@
 
 namespace
 {
-    const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "", "SWOOSH", "IMPACT", "SPACE" };
+    const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "DIVISION", "SWOOSH", "IMPACT", "SPACE" };
     const char* kStateNames[5] = { "IDLE", "ARMED: WAITING FOR THE BAR", "BUILDING", "AT PEAK", "DROPPING ON THE NEXT LINE" };
 
     void fillCombo (juce::AudioProcessorValueTreeState& v, const char* id, juce::ComboBox& box)
@@ -53,7 +53,7 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
     fillCombo (v, "rMode",    rBox);
     fillCombo (v, "sType",    sBox);
     fillCombo (v, "iType",    iBox);
-    fillCombo (v, "snType",   snBox);
+    fillCombo (v, "division", snBox);
     fillCombo (v, "spType",   spBox);
     for (auto* box : { static_cast<juce::ComboBox*> (&presetBox), &barsBox, &curveBox, &snapBox, &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
         addAndMakeVisible (*box);
@@ -67,7 +67,7 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
     repeatA = std::make_unique<SA> (v, "repeat", repeat);
     riserA  = std::make_unique<SA> (v, "riser",  riser);
     impactA = std::make_unique<SA> (v, "impact", impact);
-    snareA  = std::make_unique<SA> (v, "snare",  snare);
+    snareA  = std::make_unique<SA> (v, "division", snare); // the third left knob: the repeat division
     spaceA  = std::make_unique<SA> (v, "space",  space);
     presetA = std::make_unique<CA> (v, "preset",   presetBox);
     barsA   = std::make_unique<CA> (v, "autoBars", barsBox);
@@ -77,10 +77,10 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
     rA      = std::make_unique<CA> (v, "rMode",    rBox);
     sA      = std::make_unique<CA> (v, "sType",    sBox);
     iA      = std::make_unique<CA> (v, "iType",    iBox);
-    snA     = std::make_unique<CA> (v, "snType",   snBox);
+    snA     = std::make_unique<CA> (v, "division", snBox);
     spA     = std::make_unique<CA> (v, "spType",   spBox);
 
-    for (auto* s : { &filter, &repeat, &riser, &impact, &snare, &space })
+    for (auto* s : { &filter, &repeat, &riser, &impact, &space }) // (the division knob shows its own names)
     {
         s->textFromValueFunction = [] (double val) { return juce::String (juce::roundToInt (val * 100.0)) + "%"; };
         s->valueFromTextFunction = [] (const juce::String& t) { return t.getDoubleValue() / 100.0; };
@@ -789,13 +789,13 @@ void SkyliftEditor::resized()
     specR = R (626.f, 26.f, 300.f, 60.f);
     specB = R (200.f, 600.f, 560.f, 26.f);
 
-    // Filter / Repeat on the left (centred on the right column), Swoosh / Impact / Space on the right.
-    // Card 2 (the snare, then the pulse) was removed at the owner's request: it stays empty.
+    // three cards down each side: Filter / Repeat / Division on the left, Swoosh / Impact / Space on the right
     for (int i = 0; i < 3; ++i)
-        cards[i + 3] = R (692.f, 104.f + (float) i * 130.f, 228.f, 120.f);
-    cards[0] = R (40.f, 169.f, 228.f, 120.f);
-    cards[1] = R (40.f, 299.f, 228.f, 120.f);
-    cards[2] = {};
+    {
+        const float y = 104.f + (float) i * 130.f;
+        cards[i]     = R (40.f,  y, 228.f, 120.f);
+        cards[i + 3] = R (692.f, y, 228.f, 120.f);
+    }
 
     juce::Slider* knobs[6] = { &filter, &repeat, &snare, &riser, &impact, &space };
     juce::ComboBox* boxes[6] = { &fBox, &rBox, &snBox, &sBox, &iBox, &spBox };
