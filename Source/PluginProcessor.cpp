@@ -198,7 +198,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkyliftProcessor::createLayo
     // A fresh instance starts exactly on preset 1, so the defaults are its settings
     const auto& d = kPresets[0];
 
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "preset", 1 }, "Preset", presetNames, 1));
+    // a meta parameter: loading a preset changes the other parameters (hosts and auval are told so)
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "preset", 1 }, "Preset", presetNames, 1,
+                                                   AudioParameterChoiceAttributes().withMeta (true)));
 
     l.add (amount ("build",  "Build",       0.0f));
     l.add (amount ("filter", "Filter Rise", d.fAmt));
