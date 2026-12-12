@@ -2299,12 +2299,6 @@ int main (int argc, char** argv)
         report << line << "\n";
         if (bad != 0) ++failures;
     }
-    report << "\n" << (failures == 0 ? "ALL CHECKS PASSED" : juce::String (failures) + " CHECK(S) FAILED") << "\n";
-    outDir.getChildFile ("report.txt").replaceWithText (report);
-    // the deterministic part (no CPU timings) plus a fingerprint of every output sample: the CI
-    // runs the whole check twice and requires this file to be identical
-    outDir.getChildFile ("results.txt").replaceWithText (stripCpu (report) + "\nAUDIO FINGERPRINT " + juce::String::toHexString ((juce::int64) gDigest) + "\n");
-    std::printf ("\n%s\n", failures == 0 ? "ALL PRESETS PASSED" : (juce::String (failures) + " PRESET(S) FAILED").toRawUTF8());
 
     // Interface screenshots: preset 1, stopped 60% into its build, in every colour scheme
     // PRESET MENU (the real interface): click the Preset dropdown with real mouse events, again
@@ -2402,6 +2396,14 @@ int main (int argc, char** argv)
         report << line << "\n";
         if (! r.ok) ++failures;
     }
+
+    // the report is written after every check (the release-gate checks above included)
+    report << "\n" << (failures == 0 ? "ALL CHECKS PASSED" : juce::String (failures) + " CHECK(S) FAILED") << "\n";
+    outDir.getChildFile ("report.txt").replaceWithText (report);
+    // the deterministic part (no CPU timings) plus a fingerprint of every output sample: the CI
+    // runs the whole check twice and requires this file to be identical
+    outDir.getChildFile ("results.txt").replaceWithText (stripCpu (report) + "\nAUDIO FINGERPRINT " + juce::String::toHexString ((juce::int64) gDigest) + "\n");
+    std::printf ("\n%s\n", failures == 0 ? "ALL PRESETS PASSED" : (juce::String (failures) + " PRESET(S) FAILED").toRawUTF8());
 
     if (want ("ui"))
     {
