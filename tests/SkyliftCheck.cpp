@@ -1759,6 +1759,199 @@ namespace
         return res;
     }
 
+    // EVERY KNOB x EVERY SETTING (owner's rule, 2026-12-12): every knob must work at every combination
+    // of settings. Exhaustive is ~10^10 runs, so this covers EVERY PAIR of values of every two controls
+    // (each dropdown at each choice, each knob at 0 / 50% / 100%, the Build ring at 0 / 50% / 100%) in
+    // a greedy all-pairs set, plus the same with the Lift. Each run: no NaN / Inf, never above the
+    // ceiling, a Lift lands on its sample, and once the impact has faded the output is the input again,
+    // bit for bit. Then each knob alone must change the sound (it is not dead).
+    struct ComboFactor { const char* id; int n; bool knob; };
+    const ComboFactor kComboF[] = {
+        { "fType", 6, false }, { "rMode", 9, false }, { "sType", 6, false }, { "iType", 6, false },
+        { "curve", 4, false }, { "autoBars", 6, false }, { "snap", 3, false }, { "spType", 6, false },
+        { "division", 7, false }, { "filter", 3, true }, { "repeat", 3, true }, { "riser", 3, true },
+        { "impact", 3, true }, { "space", 3, true }, { "build", 3, true } };
+    constexpr int kNumComboF = (int) (sizeof (kComboF) / sizeof (kComboF[0]));
+
+    std::vector<std::vector<int>> allPairs()
+    {
+        // uncovered[(a, va, b, vb)] for a < b
+        std::vector<std::vector<std::vector<std::vector<char>>>> need (kNumComboF);
+        long left = 0;
+        for (int a = 0; a < kNumComboF; ++a)
+        {
+            need[(size_t) a].resize ((size_t) kNumComboF);
+            for (int b = a + 1; b < kNumComboF; ++b)
+            {
+                need[(size_t) a][(size_t) b].assign ((size_t) kComboF[a].n, std::vector<char> ((size_t) kComboF[b].n, 1));
+                left += kComboF[a].n * kComboF[b].n;
+            }
+        }
+        std::vector<std::vector<int>> rows;
+        juce::Random rnd (4242);
+        while (left > 0)
+        {
+            std::vector<int> best; long bestGain = -1;
+            for (int tryNo = 0; tryNo < 40; ++tryNo)
+            {
+                // start from one uncovered pair, then fill each other factor with the value that covers most
+                std::vector<int> r ((size_t) kNumComboF, -1);
+                bool seeded = false;
+                for (int a = 0; a < kNumComboF && ! seeded; ++a)
+                    for (int b = a + 1; b < kNumComboF && ! seeded; ++b)
+                        for (int va = 0; va < kComboF[a].n && ! seeded; ++va)
+                            for (int vb = 0; vb < kComboF[b].n && ! seeded; ++vb)
+                                if (need[(size_t) a][(size_t) b][(size_t) va][(size_t) vb] && rnd.nextInt (4) == 0)
+                                { r[(size_t) a] = va; r[(size_t) b] = vb; seeded = true; }
+                std::vector<int> order ((size_t) kNumComboF);
+                for (int i = 0; i < kNumComboF; ++i) order[(size_t) i] = i;
+                for (int i = kNumComboF - 1; i > 0; --i) std::swap (order[(size_t) i], order[(size_t) rnd.nextInt (i + 1)]);
+                for (int f : order)
+                {
+                    if (r[(size_t) f] >= 0) continue;
+                    int bv = 0, bg = -1;
+                    for (int v = 0; v < kComboF[f].n; ++v)
+                    {
+                        int g = 0;
+                        for (int o = 0; o < kNumComboF; ++o)
+                            if (o != f && r[(size_t) o] >= 0)
+                                g += o < f ? need[(size_t) o][(size_t) f][(size_t) r[(size_t) o]][(size_t) v]
+                                           : need[(size_t) f][(size_t) o][(size_t) v][(size_t) r[(size_t) o]];
+                        if (g > bg || (g == bg && rnd.nextBool())) { bg = g; bv = v; }
+                    }
+                    r[(size_t) f] = bv;
+                }
+                long gain = 0;
+                for (int a = 0; a < kNumComboF; ++a)
+                    for (int b = a + 1; b < kNumComboF; ++b)
+                        gain += need[(size_t) a][(size_t) b][(size_t) r[(size_t) a]][(size_t) r[(size_t) b]];
+                if (gain > bestGain) { bestGain = gain; best = r; }
+            }
+            if (bestGain <= 0) break;
+            for (int a = 0; a < kNumComboF; ++a)
+                for (int b = a + 1; b < kNumComboF; ++b)
+                {
+                    auto& c = need[(size_t) a][(size_t) b][(size_t) best[(size_t) a]][(size_t) best[(size_t) b]];
+                    if (c) { c = 0; --left; }
+                }
+            rows.push_back (best);
+        }
+        return rows;
+    }
+
+    // one run of a combination; lift = press LIFT on beat 2 (else the Build ring plays by hand)
+    struct ComboOut { bool ok = true; juce::String why; std::vector<float> out; };
+    ComboOut runCombo (const std::vector<int>& r, bool lift, int overrideF = -1, float overrideV = 0.f, double beats = -1.0)
+    {
+        ComboOut o;
+        setRate (48000.0, 128.0);
+        gLoopKind = 2; gInputGain = 0.7f;
+        SkyliftProcessor proc;
+        TestHead head;
+        proc.setPlayHead (&head);
+        proc.setPlayConfigDetails (2, 2, kRate, kBlock);
+        proc.prepareToPlay (kRate, kBlock);
+        for (int f = 0; f < kNumComboF; ++f)
+        {
+            float v = kComboF[f].knob ? 0.5f * (float) r[(size_t) f] : (float) r[(size_t) f];
+            if (f == overrideF) v = overrideV;
+            if (juce::String (kComboF[f].id) == "build" && lift) v = 0.f;
+            if (kComboF[f].knob) proc.apvts.getParameter (kComboF[f].id)->setValueNotifyingHost (v);
+            else setChoice (proc, kComboF[f].id, v);
+        }
+        const int lat = proc.getLatencySamples();
+        const double len = kBarsFor[r[5]] * 4.0;
+        // LIFT is pressed on the first block at or after beat 2. Snap Bar starts the build on the next
+        // bar (beat 4), Snap Beat on that beat (beat 2), Snap Off on the press itself
+        const juce::int64 pressS = ((juce::int64) std::ceil (2.0 * kSpb) + kBlock - 1) / kBlock * kBlock;
+        const int snapV = r[6];
+        const double land = (snapV == 2 ? 4.0 : 2.0) + len;
+        const juce::int64 landS = snapV == 0 ? pressS + (juce::int64) std::llround (len * kSpb)
+                                             : (juce::int64) std::llround (land * kSpb);
+        const double totalBeats = beats > 0.0 ? beats : (lift ? land + 16.0 : 40.0); // 16 beats (7.5 s) for the impact tail
+        const juce::int64 total = (juce::int64) (totalBeats * kSpb);
+        juce::AudioBuffer<float> buf (2, kBlock);
+        juce::MidiBuffer midi;
+        std::vector<float> in;
+        in.reserve ((size_t) total * 2); o.out.reserve ((size_t) total * 2);
+        bool pressed = false, bad = false, over = false;
+        for (juce::int64 pos = 0; pos < total; pos += kBlock)
+        {
+            head.ppq = (double) pos / kSpb; head.playing = true;
+            if (lift && ! pressed && head.ppq >= 2.0)
+            {
+                proc.apvts.getParameter ("autoStart")->setValueNotifyingHost (1.f);
+                pressed = true;
+            }
+            makeLoop (buf, (int) pos);
+            for (int s = 0; s < kBlock; ++s) { in.push_back (buf.getSample (0, s)); in.push_back (buf.getSample (1, s)); }
+            proc.processBlock (buf, midi);
+            for (int s = 0; s < kBlock; ++s)
+                for (int c = 0; c < 2; ++c)
+                {
+                    const float y = buf.getSample (c, s);
+                    if (! std::isfinite (y)) bad = true;
+                    else if (std::abs (y) > SkyliftProcessor::kCeiling + 1.0e-5f) over = true;
+                    o.out.push_back (y);
+                }
+        }
+        if (bad) { o.ok = false; o.why << "NaN/Inf; "; }
+        if (over) { o.ok = false; o.why << "above -0.3 dBFS; "; }
+        if (lift)
+        {
+            if (proc.landSample.load() != landS) { o.ok = false; o.why << "landed at " << proc.landSample.load() << " not " << landS << "; "; }
+            // the last 2 beats: the track untouched (impact faded, nothing left over)
+            const juce::int64 from = total - (juce::int64) (2.0 * kSpb);
+            double diff = 0.0;
+            for (juce::int64 i = from; i < total; ++i)
+                for (int c = 0; c < 2; ++c)
+                    diff = std::max (diff, (double) std::abs (o.out[(size_t) (2 * i + c)] - in[(size_t) (2 * (i - lat) + c)]));
+            if (diff > 0.0) { o.ok = false; o.why << "not transparent after the drop (diff " << juce::String (diff, 6) << "); "; }
+        }
+        return o;
+    }
+
+    Result checkCombos()
+    {
+        Result res;
+        const auto rows = allPairs();
+        long pairs = 0;
+        for (int a = 0; a < kNumComboF; ++a)
+            for (int b = a + 1; b < kNumComboF; ++b) pairs += kComboF[a].n * kComboF[b].n;
+        int runs = 0, bad = 0;
+        for (size_t i = 0; i < rows.size(); ++i)
+            for (bool lift : { false, true })
+            {
+                auto o = runCombo (rows[i], lift);
+                ++runs;
+                if (! o.ok)
+                {
+                    ++bad;
+                    juce::String desc;
+                    for (int f = 0; f < kNumComboF; ++f) desc << kComboF[f].id << "=" << rows[i][(size_t) f] << " ";
+                    if (bad <= 4) res.fail ((lift ? "Lift " : "by hand ") + desc.trim() + ": " + o.why);
+                }
+            }
+        // each knob alone must do something: off vs full, everything else on, by hand at 75%
+        std::vector<int> base { 1, 1, 1, 1, 0, 2, 2, 1, 0, 2, 2, 2, 2, 2, 2 };
+        int dead = 0;
+        juce::String deadNames;
+        for (int f = 9; f <= 13; ++f)
+        {
+            auto lo = runCombo (base, true, f, 0.f, 4.0 + 16.0 + 4.0);
+            auto hi = runCombo (base, true, f, 1.f, 4.0 + 16.0 + 4.0);
+            double e = 0.0, d = 0.0;
+            for (size_t k = 0; k < lo.out.size() && k < hi.out.size(); ++k)
+            { e += (double) hi.out[k] * hi.out[k]; d += (double) (hi.out[k] - lo.out[k]) * (hi.out[k] - lo.out[k]); }
+            if (d < 1.0e-3 * e) { ++dead; deadNames << kComboF[f].id << " "; }
+        }
+        if (dead > 0) res.fail ("knob(s) with no effect: " + deadNames);
+        res.notes << runs << " runs cover all " << pairs << " pairs of settings (" << (int) rows.size()
+                  << " combinations x Lift / by hand): " << (runs - bad) << " clean (no NaN, never above -0.3 dBFS, "
+                  << "landed on the sample, the track back bit for bit after the impact); each of the 5 knobs changes the sound";
+        return res;
+    }
+
     Result checkBadInput()
     {
         Result res;
@@ -2120,53 +2313,90 @@ int main (int argc, char** argv)
     // click. (The owner saw the dropdown stop opening after one use: the custom menu never told
     // the box it had closed.) A test process cannot keep a menu window open, so the menu is
     // closed by JUCE or by the test after each click.
+    if (want ("combos"))
+    {
+        const auto r = checkCombos();
+        const auto line = juce::String ("EVERY KNOB x EVERY SETTING       ") + (r.ok ? "OK    " : "FAIL  ") + r.notes;
+        std::printf ("\n%s\n", line.toRawUTF8());
+        report << line << "\n";
+        if (! r.ok) ++failures;
+    }
     if (want ("presetmenu"))
     {
+        // the owner's rule (2026-12-12): presets must show and work however many times the plugin has
+        // been used in a session. 3 instances alive at once, each editor closed and reopened 4 times,
+        // 4 real clicks per opening with a Lift (and a host preset change) between them.
         Result r;
-        SkyliftProcessor proc;
-        runPreset (0, nullptr, &proc, 0.6);
-        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-        ed->setSize (960, 640);
         auto pump = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
-        pump (100);
-        PresetBox* box = nullptr;
-        for (auto* c : ed->getChildren())
-            if (auto* pb = dynamic_cast<PresetBox*> (c)) box = pb;
-        int opened = 0, loaded = 0;
-        const int cycles = 12;
-        if (box == nullptr) r.fail ("preset box not found");
-        for (int k = 0; k < cycles && box != nullptr; ++k)
+        std::vector<std::unique_ptr<SkyliftProcessor>> procs;
+        for (int n = 0; n < 3; ++n)
         {
-            auto* lift = proc.apvts.getParameter ("autoStart"); // a Lift between uses, like a real session
-            lift->setValueNotifyingHost (lift->getValue() > 0.5f ? 0.f : 1.f);
-            pump (20);
-            const int before = box->opens;
-            const auto centre = box->getLocalBounds().getCentre().toFloat();
-            auto src = juce::Desktop::getInstance().getMainMouseSource();
-            const auto now = juce::Time::getCurrentTime();
-            juce::MouseEvent down (src, centre, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.f, 0.f, 0.f, 0.f, 0.f,
-                                   box, box, now, centre, now, 1, false);
-            juce::MouseEvent up (src, centre, juce::ModifierKeys(), 1.f, 0.f, 0.f, 0.f, 0.f, box, box, now, centre, now, 1, false);
-            box->mouseDown (down);
-            box->mouseUp (up);
-            pump (60);
-            if (box->opens == before) { r.fail ("click " + juce::String (k + 1) + ": the preset menu did not open"); continue; }
-            ++opened;
-            juce::PopupMenu::dismissAllActiveMenus();
-            pump (30);
-            const int want = 1 + (k * 13 + 4) % kNumPresets; // preset number
-            if (k % 3 != 2) box->menuFinished (want + 1);    // chosen (item id = preset + 1)
-            else { box->menuFinished (0); continue; }        // or closed without a choice
-            pump (30);
-            if (box->isPopupActive()) r.fail ("pick " + juce::String (k + 1) + ": the box still thinks its menu is open");
-            if ((int) proc.apvts.getRawParameterValue ("preset")->load() == want
-                && std::abs (proc.apvts.getRawParameterValue ("filter")->load() - kPresets[want - 1].fAmt) < 1.0e-4f)
-                ++loaded;
-            else
-                r.fail ("pick " + juce::String (k + 1) + ": preset " + juce::String (want) + " not loaded");
+            procs.push_back (std::make_unique<SkyliftProcessor>());
+            runPreset (n, nullptr, procs.back().get(), 0.6);
         }
-        ed.reset();
-        r.notes << cycles << " real clicks with Lifts in between: menu opened " << opened << " times, " << loaded << " presets loaded";
+        int opened = 0, loaded = 0, shown = 0, clicks = 0, k = 0;
+        for (int open = 0; open < 4; ++open)
+            for (size_t n = 0; n < procs.size(); ++n)
+            {
+                auto& proc = *procs[n];
+                std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+                ed->setSize (960, 640);
+                pump (60);
+                PresetBox* box = nullptr;
+                for (auto* c : ed->getChildren())
+                    if (auto* pb = dynamic_cast<PresetBox*> (c)) box = pb;
+                if (box == nullptr) { r.fail ("preset box not found"); break; }
+                // the box shows the preset the host / last session left
+                if (box->getSelectedId() != (int) proc.apvts.getRawParameterValue ("preset")->load() + 1)
+                    r.fail ("instance " + juce::String ((int) n + 1) + ", opening " + juce::String (open + 1) + ": the box shows the wrong preset");
+                for (int c4 = 0; c4 < 4; ++c4, ++k)
+                {
+                    ++clicks;
+                    auto* lift = proc.apvts.getParameter ("autoStart"); // a Lift between uses, like a real session
+                    lift->setValueNotifyingHost (lift->getValue() > 0.5f ? 0.f : 1.f);
+                    runPreset ((int) ((k * 7) % kNumPresets), nullptr, &proc, 0.05); // audio runs on
+                    if (k % 5 == 4) // the host (automation) changes the preset: the box must follow
+                    {
+                        const int hp = 1 + (k * 11) % kNumPresets;
+                        setChoice (proc, "preset", (float) hp);
+                        proc.handleUpdateNowIfNeeded();
+                        pump (40);
+                        if (box->getSelectedId() != hp + 1) r.fail ("click " + juce::String (clicks) + ": the box did not show the host's preset");
+                    }
+                    pump (20);
+                    const int before = box->opens;
+                    const auto centre = box->getLocalBounds().getCentre().toFloat();
+                    auto src = juce::Desktop::getInstance().getMainMouseSource();
+                    const auto now = juce::Time::getCurrentTime();
+                    juce::MouseEvent down (src, centre, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.f, 0.f, 0.f, 0.f, 0.f,
+                                           box, box, now, centre, now, 1, false);
+                    juce::MouseEvent up (src, centre, juce::ModifierKeys(), 1.f, 0.f, 0.f, 0.f, 0.f, box, box, now, centre, now, 1, false);
+                    box->mouseDown (down);
+                    box->mouseUp (up);
+                    pump (60);
+                    if (box->opens == before) { r.fail ("click " + juce::String (clicks) + ": the preset menu did not open"); continue; }
+                    ++opened;
+                    if (box->lastItems == kNumPresets) ++shown;
+                    else r.fail ("click " + juce::String (clicks) + ": the menu listed " + juce::String (box->lastItems) + " presets");
+                    juce::PopupMenu::dismissAllActiveMenus();
+                    pump (30);
+                    const int want = 1 + (k * 13 + 4) % kNumPresets; // preset number
+                    if (k % 3 != 2) box->menuFinished (want + 1);    // chosen (item id = preset + 1)
+                    else { box->menuFinished (0); continue; }        // or closed without a choice
+                    pump (30);
+                    if (box->isPopupActive()) r.fail ("pick " + juce::String (clicks) + ": the box still thinks its menu is open");
+                    if ((int) proc.apvts.getRawParameterValue ("preset")->load() == want
+                        && std::abs (proc.apvts.getRawParameterValue ("filter")->load() - kPresets[want - 1].fAmt) < 1.0e-4f)
+                        ++loaded;
+                    else
+                        r.fail ("pick " + juce::String (clicks) + ": preset " + juce::String (want) + " not loaded");
+                }
+                ed.reset();
+                pump (20);
+            }
+        r.notes << "3 instances, each editor reopened 4 times, " << clicks << " real clicks with Lifts and host preset changes between: "
+                << "menu opened " << opened << " times, all " << kNumPresets << " presets listed " << shown << " times, "
+                << loaded << " presets loaded";
         const auto line = juce::String ("PRESET MENU (real clicks)         ") + (r.ok ? "OK    " : "FAIL  ") + r.notes;
         std::printf ("\n%s\n", line.toRawUTF8());
         report << line << "\n";

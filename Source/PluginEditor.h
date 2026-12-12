@@ -33,6 +33,7 @@ public:
         menu.addSubMenu ("View All (" + juce::String (kNumPresets) + ")", all);
 
         menu.setLookAndFeel (&getLookAndFeel());
+        lastItems = all.getNumItems();
         ++opens;
         juce::Component::SafePointer<PresetBox> safe (this);
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()),
@@ -54,6 +55,7 @@ public:
     }
 
     int opens = 0; // menus shown (for the PRESET MENU check)
+    int lastItems = 0; // presets listed in the last menu (for the check)
 };
 
 class SkyliftEditor : public juce::AudioProcessorEditor,

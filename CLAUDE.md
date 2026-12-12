@@ -33,6 +33,11 @@ Since 2026-12-10 this Mac has the Command Line Tools (git, clang). CMake 4.5.1 a
 - The Mac job runs on `macos-15-intel` because the arm64 `macos-latest` pool repeatedly failed to pick up jobs. It builds for Intel Macs only (x86_64), as the owner needs.
 - Plugin IDs (must not change once users have projects): manufacturer `Ascd`, plugin `Asc1`, bundle `com.ascend.ascend` (Skylift's were `Sklb` / `Skl1`, never shipped). Installers: `Ascend-Mac-Installer`, `Ascend-Windows`; check artifacts `Ascend-Check`, `Ascend-Renders`.
 
+## Release gate (owner, 2026-12-12, applies to every plugin)
+
+- Every knob must work at every combination of settings: the `combos` check (EVERY KNOB x EVERY SETTING) runs every pair of values of all 15 controls (all-pairs), with a Lift and by hand, and checks no NaN, never above -0.3 dBFS, landing on the sample, bit-exact return after the impact, and that each knob changes the sound.
+- Presets must show and work however many times the plugin is used in a session: the `presetmenu` check runs 3 instances, reopens each editor 4 times, and clicks the real box 48 times with Lifts, audio and host preset changes between; all 100 presets must be listed and load, and the box must follow host changes.
+
 ## Master-bus rules (keep these when changing the DSP)
 
 - Idle must stay a true bypass: output == input delayed by the reported latency, bit for bit. The `check` job tests this (TRANSPARENCY line in report.txt).
