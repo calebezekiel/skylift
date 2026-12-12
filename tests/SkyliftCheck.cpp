@@ -193,14 +193,19 @@ namespace
     // down to a bar, beat, half or quarter beat: the largest that fits in an eighth of the build),
     // then the longest of a bar, 1/2, 1/4, 1/8 that fits the last eighth. The repeat's first slice
     // is on beat 3. The last bar (the last beat of a 1-bar build) has nothing below 300 Hz.
-    struct SpecPlan { std::vector<double> from, unit; double cut, len; };
-    SpecPlan specPlan (int /*rep*/, double len, double barBeats)
+    struct SpecPlan { std::vector<double> from, unit; double cut, len; int rep = 1; };
+    // the owner's plan (2026-12-12): the base rate (1/2 notes, or 1/4 for Accelerating x2 = style 7)
+    // for 4 bars, then twice as fast every 2 bars to the drop, down to 1/32. Builds under 8 bars:
+    // base for half, 2x for a quarter, 4x for the last quarter. The first slice is one base slice in
+    // (but at least a beat). The last bar (the last beat of a 1-bar build) has nothing below 300 Hz.
+    SpecPlan specPlan (int rep, double len, double barBeats)
     {
         SpecPlan sp;
-        sp.len = len;
+        sp.len = len; sp.rep = rep;
         const double lastBar = len >= 2.0 * barBeats - 1.0e-9 ? barBeats : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
         sp.cut = len - lastBar;
-        if (len >= 8.0 * barBeats - 1.0e-9)
+        const double base = rep == 7 ? 1.0 : (rep == 14 && len >= 8.0 * barBeats - 1.0e-9) ? barBeats : 2.0; // x2 from 1/4 notes, Slow burn (8+ bars) from a bar
+        if (rep == 9 && len >= 8.0 * barBeats - 1.0e-9) // Classic (bar replay), the 0.9 plan
         {
             const double end = len - barBeats;
             const double starts[5] = { 0.0, 4.0 * barBeats, 6.0 * barBeats, 8.0 * barBeats, 10.0 * barBeats };
@@ -210,27 +215,81 @@ namespace
             sp.from.push_back (end); sp.unit.push_back (barBeats);
             return sp;
         }
+        if (rep == 9)
+        {
+            double g = 0.25;
+            for (double c : { barBeats, 1.0, 0.5, 0.25 }) if (len / 8.0 >= c - 1.0e-9) { g = c; break; }
+            auto fl = [g] (double x) { return std::floor (x / g + 1.0e-9) * g; };
+            const double s4 = fl (len * 0.875);
+            double last = 0.5;
+            for (double u : { barBeats, 2.0, 1.0, 0.5 }) if (u <= len - s4 + 1.0e-9) { last = u; break; }
+            sp.from = { 0.0, fl (len * 0.5), fl (len * 0.75), s4 };
+            sp.unit = { 2.0, 1.0, 0.5, last };
+            return sp;
+        }
+        if (len >= 8.0 * barBeats - 1.0e-9)
+        {
+            double t = 0.0, u = base;
+            while (t < len - 1.0e-9)
+            {
+                sp.from.push_back (t); sp.unit.push_back (u);
+                if (u <= 0.125 + 1.0e-9) break;
+                t = t < 1.0e-9 ? 4.0 * barBeats : t + 2.0 * barBeats;
+                u = u >= barBeats - 1.0e-9 && base >= barBeats - 1.0e-9 && barBeats != 4.0 ? 2.0 : u * 0.5; // a bar, then 1/2 notes
+            }
+            return sp;
+        }
         double g = 0.25;
         for (double c : { barBeats, 1.0, 0.5, 0.25 }) if (len / 8.0 >= c - 1.0e-9) { g = c; break; }
         auto fl = [g] (double x) { return std::floor (x / g + 1.0e-9) * g; };
-        const double s4 = fl (len * 0.875);
-        double last = 0.5;
-        for (double u : { barBeats, 2.0, 1.0, 0.5 }) if (u <= len - s4 + 1.0e-9) { last = u; break; }
-        sp.from = { 0.0, fl (len * 0.5), fl (len * 0.75), s4 };
-        sp.unit = { 2.0, 1.0, 0.5, last };
+        sp.from = { 0.0, fl (len * 0.5), fl (len * 0.75) };
+        sp.unit = { base, std::max (0.125, base / 2.0), std::max (0.125, base / 4.0) };
+        if (base >= barBeats - 1.0e-9) sp.unit = { base, 2.0, 1.0 }; // Slow burn: a bar, then 1/2, 1/4
         return sp;
+    }
+    // the rhythm patterns (owner, 2026-12-12), written out independently of the plugin: onsets in
+    // a cell, in units of the segment's slice length, counted from the segment start; a pattern
+    // holds down to its smallest unit, then the segment is a straight roll
+    struct SpecPat { double cell; std::vector<double> on; double minUnit; };
+    bool specPattern (int rep, SpecPat& p)
+    {
+        if (rep == 10) { p = { 1.5, { 0.0 }, 0.5 }; return true; }                     // dotted, 3 against 4
+        if (rep == 11) { p = { 2.0, { 0.0, 0.75, 1.5 }, 0.5 }; return true; }          // 3-3-2
+        if (rep == 12) { p = { 4.0, { 0.0, 1.0, 1.5, 2.5, 3.0 }, 0.25 }; return true; } // 5 of 8
+        return false;
+    }
+    std::vector<double> specAllLines (const SpecPlan& sp)
+    {
+        std::vector<double> v;
+        SpecPat pt;
+        const bool hasPat = specPattern (sp.rep, pt);
+        for (size_t k = 0; k < sp.from.size(); ++k)
+        {
+            const double a = sp.from[k], b = k + 1 < sp.from.size() ? sp.from[k + 1] : sp.len, u = sp.unit[k];
+            if (hasPat && u >= pt.minUnit - 1.0e-9)
+            {
+                for (double c = 0.0; a + c * u < b - 1.0e-9; c += pt.cell)
+                    for (double o : pt.on)
+                        if (a + (c + o) * u < b - 1.0e-9) v.push_back (a + (c + o) * u);
+            }
+            else
+                for (double t = std::ceil (a / u - 1.0e-9) * u; t < b - 1.0e-9; t += u) v.push_back (t);
+        }
+        return v;
+    }
+    double specEntry (const SpecPlan& sp)
+    {
+        const double e = std::max (1.0, sp.unit[0]);
+        for (double t : specAllLines (sp)) if (t >= e - 1.0e-9) return t;
+        return e;
     }
     // every beat (relative to the build start) where a repeat slice must start: from beat 3, on
     // every line of the part's own division counted from the build start, to the drop
     std::vector<double> specSliceLines (const SpecPlan& sp)
     {
         std::vector<double> v;
-        for (size_t k = 0; k < sp.from.size(); ++k)
-        {
-            const double a = sp.from[k], b = k + 1 < sp.from.size() ? sp.from[k + 1] : sp.len, u = sp.unit[k];
-            for (double t = std::ceil (a / u - 1.0e-9) * u; t < b - 1.0e-9; t += u)
-                if (t >= 2.0 - 1.0e-9) v.push_back (t);
-        }
+        const double e = specEntry (sp);
+        for (double t : specAllLines (sp)) if (t >= e - 1.0e-9) v.push_back (t);
         return v;
     }
     double specUnitAt (const SpecPlan& sp, double pos)
@@ -303,7 +362,7 @@ namespace
         double cpuSeconds = 0.0;
         bool bad = false;
         const bool hasRepeat = pr.rep != 0 && pr.rAmt > 0.f;
-        const bool planRepeat = hasRepeat && (pr.rep == 1 || pr.rep == 6 || pr.rep == 7);
+        const bool planRepeat = hasRepeat && (pr.rep == 1 || pr.rep == 6 || pr.rep == 7 || (pr.rep >= 9 && pr.rep <= 14));
         const SpecPlan sp = specPlan (pr.rep, bars * 4.0, 4.0);
         const double finalStart = startPpq + sp.cut;                   // the last bar (no lows)
         double firstFinal = -1.0, dryEnergy = 0.0, lateEnergy = 0.0;
@@ -394,7 +453,7 @@ namespace
             {
                 const double at = (pos + n - 1) / kSpb - startPpq;
                 const float ru = proc->repeatUnitNow.load();
-                if (planRepeat && at >= 2.0 && at < dropPpq - startPpq - 1.0e-9)
+                if (planRepeat && at >= specEntry (sp) && at < dropPpq - startPpq - 1.0e-9)
                 {
                     const double want = specUnitAt (sp, at);
                     if (std::abs (ru - want) > 1.0e-6)
@@ -404,7 +463,7 @@ namespace
                     }
                 }
                 // the repeat must stay in the mix from its first slice (beat 3) to the drop
-                if (hasRepeat && (pos / kSpb) - startPpq > 2.0 + 1.0e-9 && at < dropPpq - startPpq - 1.0e-9 && proc->repeatStage.load() == 0) ++liveRepeatBlocks;
+                if (hasRepeat && (pos / kSpb) - startPpq > (planRepeat ? specEntry (sp) : 2.0) + 1.0e-9 && at < dropPpq - startPpq - 1.0e-9 && proc->repeatStage.load() == 0) ++liveRepeatBlocks;
             }
             cpuSeconds += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
             minGain = std::min (minGain, proc->limiterMinGain.load());
@@ -483,7 +542,7 @@ namespace
         // beat repeat: the first loop starts one slice into the build (it has to hear the phrase first)
         if (pr.rep != 0 && pr.rAmt > 0.f)
         {
-            const double expect = startPpq + 2.0; // it plays the first half note, then repeats it
+            const double expect = startPpq + (planRepeat ? specEntry (sp) : 2.0); // it plays the build's start, then repeats it
             if (firstStage < 0) res.fail ("repeat never started");
             else if (firstStage > expect + 2.0 * blockBeats)
                 res.fail ("repeat started late at beat " + juce::String (firstStage, 2) + " (expected " + juce::String (expect, 2) + ")");
@@ -1082,8 +1141,9 @@ namespace
         for (const auto& r : bypassRanges)
             if (diffMax (r.first, r.second) != 0.f) { res.fail ("host bypass is not the dry track in time"); break; }
 
-        // ---- beat repeat: every slice starts on the grid, inside the build, the first on beat 3 ----
+        // ---- beat repeat: every slice starts on the grid, inside the build, the first one base slice in ----
         const auto& pr0 = kPresets[sc.preset];
+        const double entryB = specEntry (specPlan (pr0.rep, len, barBeats));
         const bool hasRep = pr0.rep != 0 && pr0.rAmt > 0.f;
         res.slices = (int) hits.size();
         bool firstChecked = false;
@@ -1107,8 +1167,8 @@ namespace
             if (! firstChecked)
             {
                 firstChecked = true;
-                if (! retro && hasRep && sc.bypassFrac < 0.0 && ! (hp >= start + 2.0 - 1.0e-9 && hp - (start + 2.0) <= std::abs (ppsH) * 1.0001))
-                    res.fail ("repeat did not start on beat 3 of the build (first slice at beat " + juce::String (hp - start, 4) + ")");
+                if (! retro && hasRep && sc.bypassFrac < 0.0 && ! (hp >= start + entryB - 1.0e-9 && hp - (start + entryB) <= std::abs (ppsH) * 1.0001))
+                    res.fail ("repeat did not start " + juce::String (entryB, 0) + " beat(s) into the build (first slice at beat " + juce::String (hp - start, 4) + ")");
             }
         }
         if (hasRep && expectLand && hits.empty() && ! jumpDone)
@@ -1767,7 +1827,7 @@ namespace
     // bit for bit. Then each knob alone must change the sound (it is not dead).
     struct ComboFactor { const char* id; int n; bool knob; };
     const ComboFactor kComboF[] = {
-        { "fType", 6, false }, { "rMode", 9, false }, { "sType", 6, false }, { "iType", 6, false },
+        { "fType", 6, false }, { "rMode", 15, false }, { "sType", 6, false }, { "iType", 6, false },
         { "curve", 4, false }, { "autoBars", 6, false }, { "snap", 3, false }, { "spType", 6, false },
         { "division", 7, false }, { "filter", 3, true }, { "repeat", 3, true }, { "riser", 3, true },
         { "impact", 3, true }, { "space", 3, true }, { "build", 3, true } };
@@ -2102,6 +2162,8 @@ int main (int argc, char** argv)
         {
             for (auto id : { "fType", "sType", "iType", "spType" }) setChoice (proc, id, 0.f);
             setChoice (proc, "rMode", 1.f); setChoice (proc, "repeat", 1.f);
+            if (mode.startsWith ("style:")) // repeat only, in that repeat style
+                setChoice (proc, "rMode", (float) mode.fromFirstOccurrenceOf (":", false, false).getIntValue());
             if (mode.startsWith ("riser:"))
             {
                 setChoice (proc, "sType", (float) mode.fromFirstOccurrenceOf (":", false, false).getIntValue());

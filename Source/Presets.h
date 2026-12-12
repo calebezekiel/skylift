@@ -3,10 +3,11 @@
 // Option lists for the dropdowns. The index of each name is the value stored in the parameter.
 //   Filter:  0 Off, 1 High-pass, 2 High-pass resonant, 3 Band-pass sweep, 4 Low-pass close, 5 Squeeze
 //   Repeat:  0 Off, 1 Accelerating, 2 Triplet accelerating, 3 Steady 1/8, 4 Steady 1/16, 5 Steady 1/32,
-//            6 Late burst, 7 Accelerating (alt), 8 Half-bar accelerating
-//            Presets use only 1 (Accelerating): it holds beat one to the drop and steps 1/4 notes
-//            for half the build, 1/8 for a quarter, 1/16 and 1/32 for an eighth each (makePlan in
-//            PluginProcessor.cpp). The others are manual-only styles.
+//            6 Late burst, 7 Accelerating x2, 8 Half-bar accelerating, 9 Classic (bar replay: the 0.9 plan),
+//            10 Dotted climb (3:4), 11 Tresillo climb (3-3-2), 12 Euclid climb (5 of 8), 13 Octave arp, 14 Slow burn
+//            Presets use 1 (Accelerating: 1/2 notes for 4 bars, then twice as fast every 2 bars to the
+//            drop) and 7 (Accelerating x2: the same from 1/4 notes; preset 2 and a few others). See
+//            makePlan in PluginProcessor.cpp. The others are manual-only styles.
 //   Swoosh:  0 Off, 1 Noise riser, 2 White wash, 3 Siren, 4 Dual siren, 5 Sub rise
 //   Impact:  0 Off, 1 Sub boom, 2 Boom + crash, 3 Crash, 4 Punch, 5 Deep drop
 //   snare / snAmt: unused (the snare and the pulse that replaced it were removed at the owner's
@@ -46,16 +47,16 @@ inline const BuildPreset kPresets[] =
     //  name                          cat  filt rep sw  imp sn  sp  crv bars  filter repeat swoosh impact snare  space
     // ---- Essentials ----
     { "Classic Build",                 0,  1,  1,  1,  2,  0,  4,  0,  2,   0.80f, 1.00f, 0.60f, 0.80f, 0.00f, 0.50f },
-    { "Classic Punch Build",           0,  1,  1,  1,  4,  0,  4,  0,  2,   0.80f, 1.00f, 0.60f, 0.85f, 0.00f, 0.50f },
+    { "Classic Bar Replay",            0,  1,  9,  1,  4,  0,  4,  0,  2,   0.80f, 1.00f, 0.60f, 0.85f, 0.00f, 0.50f },
     { "Classic Smooth Build",          0,  1,  1,  1,  2,  0,  4,  3,  2,   0.85f, 1.00f, 0.65f, 0.85f, 0.00f, 0.55f },
-    { "Quick Lift",                    0,  1,  1,  1,  2,  0,  3,  2,  2,   0.75f, 1.00f, 0.50f, 0.75f, 0.00f, 0.60f },
+    { "Quick Lift",                    0,  1,  7,  1,  2,  0,  3,  2,  2,   0.75f, 1.00f, 0.50f, 0.75f, 0.00f, 0.60f },
     { "Stutter Rise",                  0,  2,  1,  1,  2,  0,  4,  3,  2,   0.85f, 1.00f, 0.60f, 0.80f, 0.00f, 0.50f },
-    { "Big Room Climb",                0,  1,  1,  2,  4,  0,  3,  0,  2,   0.80f, 1.00f, 0.60f, 0.90f, 0.00f, 0.60f },
-    { "Airy Lift",                     0,  1,  1,  2,  3,  0,  1,  3,  2,   0.70f, 1.00f, 0.50f, 0.75f, 0.00f, 0.50f },
-    { "Smooth Swell",                  0,  4,  1,  2,  1,  0,  5,  3,  2,   0.80f, 1.00f, 0.60f, 0.75f, 0.00f, 0.60f },
+    { "Big Room Climb",                0,  1,  10,  2,  4,  0,  3,  0,  2,   0.80f, 1.00f, 0.60f, 0.90f, 0.00f, 0.60f },
+    { "Airy Lift",                     0,  1,  14,  2,  3,  0,  1,  3,  2,   0.70f, 1.00f, 0.50f, 0.75f, 0.00f, 0.50f },
+    { "Smooth Swell",                  0,  4,  14,  2,  1,  0,  5,  3,  2,   0.80f, 1.00f, 0.60f, 0.75f, 0.00f, 0.60f },
     { "Wide-to-Mono Slam",             0,  1,  1,  1,  4,  0,  3,  2,  2,   0.80f, 1.00f, 0.60f, 0.95f, 0.00f, 0.90f },
     { "Echo Throw Build",              0,  1,  1,  1,  2,  0,  2,  3,  2,   0.75f, 1.00f, 0.50f, 0.80f, 0.00f, 0.70f },
-    { "Tight Climb",                   0,  1,  1,  1,  4,  0,  4,  2,  2,   0.70f, 1.00f, 0.50f, 0.90f, 0.00f, 0.50f },
+    { "Tight Climb",                   0,  1,  7,  1,  4,  0,  4,  2,  2,   0.70f, 1.00f, 0.50f, 0.90f, 0.00f, 0.50f },
     { "Deep Sub Build",                0,  4,  1,  5,  5,  0,  3,  3,  2,   0.85f, 1.00f, 0.70f, 0.90f, 0.00f, 0.60f },
     { "Siren Rise",                    0,  2,  1,  4,  2,  0,  4,  3,  2,   0.85f, 1.00f, 0.70f, 0.90f, 0.00f, 0.60f },
     { "Classic Tension",               0,  1,  1,  1,  2,  0,  4,  0,  2,   0.80f, 1.00f, 0.55f, 0.80f, 0.00f, 0.55f },
@@ -70,39 +71,39 @@ inline const BuildPreset kPresets[] =
     { "Stadium Lift",                  1,  1,  1,  2,  2,  0,  4,  3,  2,   0.80f, 1.00f, 0.60f, 0.90f, 0.00f, 0.60f },
     { "Mainstage Mono Slam",           1,  1,  1,  4,  4,  0,  3,  2,  2,   0.85f, 1.00f, 0.70f, 1.00f, 0.00f, 0.85f },
     { "Festival Siren Rise",           1,  2,  1,  4,  2,  0,  4,  0,  2,   0.90f, 1.00f, 0.75f, 0.90f, 0.00f, 0.60f },
-    { "Hands-Up Uplifter",             1,  3,  1,  1,  2,  0,  4,  3,  2,   0.85f, 1.00f, 0.65f, 0.85f, 0.00f, 0.60f },
+    { "Hands-Up Uplifter",             1,  3,  13,  1,  2,  0,  4,  3,  2,   0.85f, 1.00f, 0.65f, 0.85f, 0.00f, 0.60f },
     { "Gabber Stomp",                  1,  2,  1,  3,  4,  0,  3,  2,  2,   0.95f, 1.00f, 0.80f, 1.00f, 0.00f, 0.60f },
-    { "Hardcore Frenzy",               1,  2,  1,  3,  2,  0,  3,  2,  2,   0.90f, 1.00f, 0.85f, 0.95f, 0.00f, 0.60f },
+    { "Hardcore Frenzy",               1,  2,  7,  3,  2,  0,  3,  2,  2,   0.90f, 1.00f, 0.85f, 0.95f, 0.00f, 0.60f },
     { "Rave Horn Climb",               1,  2,  1,  3,  4,  0,  3,  0,  2,   0.85f, 1.00f, 0.85f, 0.95f, 0.00f, 0.55f },
     { "Big Room Tension",              1,  1,  1,  1,  4,  0,  3,  0,  2,   0.80f, 1.00f, 0.55f, 0.95f, 0.00f, 0.55f },
     { "Laser Show Lift",               1,  3,  1,  4,  2,  0,  5,  3,  2,   0.85f, 1.00f, 0.70f, 0.90f, 0.00f, 0.65f },
     // ---- House & Techno ----
-    { "Progressive House Lift",        2,  1,  1,  1,  3,  0,  1,  3,  2,   0.75f, 1.00f, 0.50f, 0.70f, 0.00f, 0.60f },
+    { "Progressive House Lift",        2,  1,  13,  1,  3,  0,  1,  3,  2,   0.75f, 1.00f, 0.50f, 0.70f, 0.00f, 0.60f },
     { "Tech House Tension",            2,  1,  1,  1,  4,  0,  2,  3,  2,   0.70f, 1.00f, 0.40f, 0.70f, 0.00f, 0.50f },
     { "Bass House Slam",               2,  1,  1,  5,  4,  0,  3,  2,  2,   0.80f, 1.00f, 0.60f, 0.95f, 0.00f, 0.60f },
-    { "Dirty House Siren",             2,  3,  1,  4,  2,  0,  4,  2,  2,   0.80f, 1.00f, 0.75f, 0.80f, 0.00f, 0.50f },
+    { "Dirty House Siren",             2,  3,  11,  4,  2,  0,  4,  2,  2,   0.80f, 1.00f, 0.75f, 0.80f, 0.00f, 0.50f },
     { "Deep House Filter Lift",        2,  5,  1,  1,  1,  0,  1,  3,  2,   0.70f, 1.00f, 0.30f, 0.60f, 0.00f, 0.50f },
     { "Disco House Lift",              2,  1,  1,  2,  3,  0,  1,  3,  2,   0.70f, 1.00f, 0.40f, 0.60f, 0.00f, 0.50f },
-    { "Afro House Lift",               2,  1,  1,  2,  1,  0,  1,  3,  2,   0.60f, 1.00f, 0.40f, 0.60f, 0.00f, 0.50f },
-    { "Techno Tension Loop",           2,  2,  1,  1,  3,  0,  2,  3,  2,   0.85f, 1.00f, 0.40f, 0.65f, 0.00f, 0.60f },
+    { "Afro House Lift",               2,  1,  10,  2,  1,  0,  1,  3,  2,   0.60f, 1.00f, 0.40f, 0.60f, 0.00f, 0.50f },
+    { "Techno Tension Loop",           2,  2,  12,  1,  3,  0,  2,  3,  2,   0.85f, 1.00f, 0.40f, 0.65f, 0.00f, 0.60f },
     { "Peak-Time Techno Rise",         2,  2,  1,  2,  4,  0,  4,  0,  2,   0.85f, 1.00f, 0.55f, 0.80f, 0.00f, 0.60f },
-    { "UK Garage Skip",                2,  5,  1,  2,  4,  0,  2,  3,  2,   0.60f, 1.00f, 0.40f, 0.70f, 0.00f, 0.50f },
+    { "UK Garage Skip",                2,  5,  10,  2,  4,  0,  2,  3,  2,   0.60f, 1.00f, 0.40f, 0.70f, 0.00f, 0.50f },
     { "Minimal Tension",               2,  5,  1,  2,  1,  0,  2,  3,  2,   0.60f, 1.00f, 0.30f, 0.60f, 0.00f, 0.50f },
-    { "Melodic Techno Swell",          2,  3,  1,  2,  1,  0,  5,  3,  2,   0.75f, 1.00f, 0.55f, 0.70f, 0.00f, 0.65f },
+    { "Melodic Techno Swell",          2,  3,  14,  2,  1,  0,  5,  3,  2,   0.75f, 1.00f, 0.55f, 0.70f, 0.00f, 0.65f },
     { "Jackin' Climb",                 2,  1,  1,  2,  4,  0,  3,  2,  2,   0.75f, 1.00f, 0.45f, 0.85f, 0.00f, 0.55f },
     { "Underground Filter Run",        2,  4,  1,  1,  4,  0,  2,  0,  2,   0.80f, 1.00f, 0.45f, 0.80f, 0.00f, 0.55f },
     // ---- Bass, Dubstep & Trap ----
     { "Dubstep Pre-Drop",              3,  5,  1,  5,  5,  0,  3,  0,  2,   0.80f, 1.00f, 0.60f, 0.95f, 0.00f, 0.70f },
     { "Riddim Tension",                3,  2,  1,  5,  4,  0,  3,  0,  2,   0.75f, 1.00f, 0.50f, 0.95f, 0.00f, 0.60f },
     { "Brostep Snarl",                 3,  3,  1,  3,  2,  0,  3,  0,  2,   0.90f, 1.00f, 0.70f, 0.90f, 0.00f, 0.60f },
-    { "Melodic Dubstep Rise",          3,  5,  1,  2,  5,  0,  5,  3,  2,   0.80f, 1.00f, 0.60f, 0.90f, 0.00f, 0.60f },
-    { "Trap Hype",                     3,  1,  1,  1,  4,  0,  2,  2,  2,   0.70f, 1.00f, 0.50f, 0.90f, 0.00f, 0.50f },
+    { "Melodic Dubstep Rise",          3,  5,  13,  2,  5,  0,  5,  3,  2,   0.80f, 1.00f, 0.60f, 0.90f, 0.00f, 0.60f },
+    { "Trap Hype",                     3,  1,  11,  1,  4,  0,  2,  2,  2,   0.70f, 1.00f, 0.50f, 0.90f, 0.00f, 0.50f },
     { "Trap Build",                    3,  1,  1,  1,  4,  0,  2,  0,  2,   0.55f, 1.00f, 0.30f, 0.90f, 0.00f, 0.40f },
-    { "Phonk Tension",                 3,  2,  1,  5,  4,  0,  2,  0,  2,   0.70f, 1.00f, 0.60f, 0.90f, 0.00f, 0.50f },
-    { "Drum and Bass Rollout",         3,  1,  1,  1,  2,  0,  2,  2,  2,   0.80f, 1.00f, 0.60f, 0.80f, 0.00f, 0.50f },
+    { "Phonk Tension",                 3,  2,  11,  5,  4,  0,  2,  0,  2,   0.70f, 1.00f, 0.60f, 0.90f, 0.00f, 0.50f },
+    { "Drum and Bass Rollout",         3,  1,  7,  1,  2,  0,  2,  2,  2,   0.80f, 1.00f, 0.60f, 0.80f, 0.00f, 0.50f },
     { "Liquid DnB Lift",               3,  4,  1,  2,  1,  0,  5,  3,  2,   0.70f, 1.00f, 0.50f, 0.65f, 0.00f, 0.60f },
-    { "Jungle Tension",                3,  3,  1,  1,  4,  0,  2,  2,  2,   0.80f, 1.00f, 0.60f, 0.80f, 0.00f, 0.50f },
-    { "Neuro Pressure",                3,  2,  1,  5,  5,  0,  3,  0,  2,   0.85f, 1.00f, 0.65f, 1.00f, 0.00f, 0.60f },
+    { "Jungle Tension",                3,  3,  12,  1,  4,  0,  2,  2,  2,   0.80f, 1.00f, 0.60f, 0.80f, 0.00f, 0.50f },
+    { "Neuro Pressure",                3,  2,  12,  5,  5,  0,  3,  0,  2,   0.85f, 1.00f, 0.65f, 1.00f, 0.00f, 0.60f },
     { "Dark Sub Tension",              3,  4,  1,  5,  5,  0,  3,  3,  2,   0.90f, 1.00f, 0.80f, 1.00f, 0.00f, 0.65f },
     { "Hybrid Trap Siren",             3,  2,  1,  4,  4,  0,  4,  2,  2,   0.80f, 1.00f, 0.70f, 0.95f, 0.00f, 0.55f },
     { "Halftime Heavy",                3,  5,  1,  5,  5,  0,  3,  3,  2,   0.80f, 1.00f, 0.65f, 1.00f, 0.00f, 0.60f },

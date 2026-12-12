@@ -87,6 +87,7 @@ private:
     std::vector<float> hist[kMaxCh], stut[kMaxCh];
     int histSize = 0, writePos = 0;
     int sliceLen = 0, stage = 0, lastRepeatMode = -1;
+    double sliceRate = 1.0; // Octave arp: 2 = an octave up
     double stutPos = 0.0; // read position in the loop slice (fractional, so the loop can pitch up)
     int captureLen = 0; // length of the phrase grabbed when the repeats started
     int recPos = -1;    // a Lift build's own start recorded so far into stut (-1: not started)

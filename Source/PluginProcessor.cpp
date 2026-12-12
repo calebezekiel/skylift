@@ -83,12 +83,11 @@ namespace
     // shape 0 = a Lift build; shape 2 = even quarters (the Build knob: each quarter of its travel
     // is one step); shape 1 = late burst (three quarters on 1/4 notes, then 1/8, 1/16, 1/32 a
     // twelfth each; manual only).
-    // A Lift build of 8 bars or more (the owner, 2026-12-11): half notes for 4 bars, then the rate
-    // doubles every 2 bars (1/4, 1/8, 1/16, then 1/32 to the end), and the last bar replays the
-    // build's first bar straight through. Shorter builds keep the 8-bar build's proportions: half
-    // notes for half, 1/4 for a quarter, 1/8 for an eighth, then the start once more (the longest
-    // of a bar, 1/2, 1/4, 1/8 that fits the last eighth).
-    inline StepPlan makePlan (int shape, double len, double barBeats, bool lowCutBar)
+    // A Lift build of 8 bars or more (the owner, 2026-12-12): the base rate for 4 bars, then twice
+    // as fast every 2 bars to the drop, last 2 bars included (Accelerating: 1/2, 1/4, 1/8, 1/16,
+    // then 1/32 to the end; Accelerating x2 starts at 1/4). Shorter builds keep the 8-bar build's
+    // proportions: the base rate for half, twice as fast for a quarter, 4x for the last quarter.
+    inline StepPlan makePlan (int shape, double len, double barBeats, bool lowCutBar, int baseStep = 2)
     {
         StepPlan p;
         auto quarters = [&] (double a, double b, double c)
@@ -106,9 +105,11 @@ namespace
             const double g = gridFor (len / 4.0, barBeats);
             quarters (floorTo (len * 0.25, g), floorTo (len * 0.5, g), floorTo (len * 0.75, g));
         }
-        else if (len >= 8.0 * barBeats - 1.0e-9)
+        else if (shape == 3 && len >= 8.0 * barBeats - 1.0e-9)
         {
-            const double last = len - barBeats; // the straight last bar
+            // "Classic (bar replay)", the 0.9 plan: half notes for 4 bars, twice as fast every 2 bars,
+            // and the last bar replays the build's first bar straight
+            const double last = len - barBeats;
             p.n = 0;
             double t = 0.0;
             auto add = [&] (double to, int step)
@@ -117,15 +118,12 @@ namespace
                 if (to <= t + 1.0e-9) return;
                 p.e[p.n] = t; p.st[p.n] = step; ++p.n; t = to;
             };
-            add (4.0 * barBeats, 2);
-            add (6.0 * barBeats, 3);
-            add (8.0 * barBeats, 4);
-            add (10.0 * barBeats, 5);
+            add (4.0 * barBeats, 2); add (6.0 * barBeats, 3); add (8.0 * barBeats, 4); add (10.0 * barBeats, 5);
             add (last, 6);
             p.e[p.n] = last; p.st[p.n] = 1; ++p.n;
             p.e[p.n] = len;
         }
-        else
+        else if (shape == 3)
         {
             const double g = gridFor (len / 8.0, barBeats);
             const double s4 = floorTo (len * 0.875, g);
@@ -134,6 +132,27 @@ namespace
                 if (stepBeats (k, barBeats) <= len - s4 + 1.0e-9) { last = k; break; }
             p.n = 4; p.e[0] = 0.0; p.e[1] = floorTo (len * 0.5, g); p.e[2] = floorTo (len * 0.75, g); p.e[3] = s4; p.e[4] = len;
             p.st[0] = 2; p.st[1] = 3; p.st[2] = 4; p.st[3] = last;
+        }
+        else if (len >= 8.0 * barBeats - 1.0e-9)
+        {
+            // the owner (2026-12-12): the first 4 bars at the base rate, then twice as fast every
+            // 2 bars to the drop (the last 2 bars included), up to 1/32
+            p.n = 0;
+            double t = 0.0;
+            for (int step = baseStep; t < len - 1.0e-9; ++step)
+            {
+                p.e[p.n] = t; p.st[p.n] = step; ++p.n;
+                if (step >= 6) break;                                   // 1/32 to the drop
+                t = (t < 1.0e-9 ? 4.0 : t / barBeats + 2.0) * barBeats;
+            }
+            p.e[p.n] = len;
+        }
+        else
+        {
+            // shorter builds keep the 8-bar build's proportions: half, a quarter, a quarter
+            const double g = gridFor (len / 8.0, barBeats);
+            p.n = 3; p.e[0] = 0.0; p.e[1] = floorTo (len * 0.5, g); p.e[2] = floorTo (len * 0.75, g); p.e[3] = len;
+            p.st[0] = baseStep; p.st[1] = juce::jmin (6, baseStep + 1); p.st[2] = juce::jmin (6, baseStep + 2);
         }
         const double lastBar = len >= 2.0 * barBeats - 1.0e-9 ? barBeats : len >= 2.0 - 1.0e-9 ? 1.0 : 0.0;
         p.cut = lowCutBar && lastBar > 0.0 ? len - lastBar : 1.0e9;
@@ -158,13 +177,49 @@ namespace
             if (pos < p.e[k + 1] || k == p.n - 1)
             {
                 const double w = juce::jmax (1.0e-9, p.e[k + 1] - p.e[k]);
-                return (float) juce::jlimit (0.0, 1.0, (k + juce::jlimit (0.0, 1.0, (pos - p.e[k]) / w)) / (double) p.n);
+                const double f = juce::jlimit (0.0, 1.0, (pos - p.e[k]) / w);
+                // a 3-step plan (builds up to 9 bars) rises in quarters with the last step taking two,
+                // the same curve as the 0.9 plan whose last quarter was two steps
+                if (p.n == 3)
+                    return (float) juce::jlimit (0.0, 1.0, (k < 2 ? k + f : 2.0 + 2.0 * f) / 4.0);
+                return (float) juce::jlimit (0.0, 1.0, (k + f) / (double) p.n);
             }
         return 1.f;
     }
 
     // Repeat styles that follow the step plan
-    inline bool planMode (int mode) { return mode == 1 || mode == 6 || mode == 7; }
+    inline bool planMode (int mode) { return mode == 1 || mode == 6 || (mode >= 7 && mode != 8 && mode <= 14); }
+
+    // Rhythm patterns for a Lift build (0.10, the owner: "polyrhythms and patterns"). The slices of
+    // a segment with unit u fall on the onsets of a repeating cell (in units of u), counted from the
+    // segment start, so every slice is still on a straight 1/32 line. Past maxStep the pattern
+    // dissolves into a straight roll.
+    struct RepPattern { int n = 0; double cell = 1.0; double on[6] {}; double maxGap = 1.0; int maxStep = 6; };
+    inline RepPattern patternFor (int mode)
+    {
+        RepPattern r;
+        switch (mode)
+        {
+            case 10: r.n = 1; r.cell = 1.5; r.on[0] = 0.0; r.maxGap = 1.5; r.maxStep = 4; break;           // dotted: 3 against 4
+            case 11: r.n = 3; r.cell = 2.0; r.on[0] = 0.0; r.on[1] = 0.75; r.on[2] = 1.5; r.maxGap = 0.75; r.maxStep = 4; break; // 3-3-2
+            case 12: r.n = 5; r.cell = 4.0; r.on[0] = 0.0; r.on[1] = 1.0; r.on[2] = 1.5; r.on[3] = 2.5; r.on[4] = 3.0; r.maxGap = 1.0; r.maxStep = 5; break; // 5 of 8
+            default: break;
+        }
+        return r;
+    }
+    // which slice of the pattern `x` (units of u since the segment start) is in
+    inline long patternSlot (const RepPattern& r, double x)
+    {
+        const double k = std::floor (x / r.cell + 1.0e-9);
+        const double f = x - k * r.cell;
+        long c = 0;
+        for (int i = 0; i < r.n; ++i) if (f >= r.on[i] - 1.0e-9) ++c;
+        return (long) k * r.n + c;
+    }
+    // the base step of each plan style (2 = 1/2 notes): x2 starts at 1/4 notes, Slow burn at a bar
+    inline int planBaseFor (int mode, double len, double barBeats) { return mode == 7 ? 3 : (mode == 14 && len >= 8.0 * barBeats - 1.0e-9) ? 1 : 2; } // Slow burn needs 8 bars
+    // Octave arp: the slices alternate between the track and the track an octave up (a power of 2,
+    // so every hit inside a slice stays on the grid)
 
     // Older styles (not used by presets): step for a position 0..1 of the repeat part
     inline int legacyStage (int mode, double f)
@@ -186,7 +241,7 @@ namespace
         const int i = juce::jlimit (0, 4, stage - 1);
         switch (mode)
         {
-            case 1: case 6: case 7: return stepBeats (stage, barBeats);
+            case 1: case 6: case 7: case 9: case 10: case 11: case 12: case 13: case 14: return stepBeats (stage, barBeats);
             case 2:  return triplet[juce::jmin (i, 3)];
             case 3:  return 0.5;
             case 4:  return 0.25;
@@ -252,7 +307,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SkyliftProcessor::createLayo
         StringArray { "Off", "High-pass", "High-pass resonant", "Band-pass sweep", "Low-pass close", "Squeeze" }, d.filt));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "rMode", 1 }, "Repeat Style",
         StringArray { "Off", "Accelerating", "Triplet accelerating", "Steady 1/8", "Steady 1/16", "Steady 1/32",
-                      "Late burst", "Accelerating (alt)", "Half-bar accelerating" }, d.rep));
+                      "Late burst", "Accelerating x2", "Half-bar accelerating", "Classic (bar replay)",
+                      "Dotted climb (3:4)", "Tresillo climb (3-3-2)", "Euclid climb (5 of 8)", "Octave arp", "Slow burn" }, d.rep));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "sType", 1 }, "Swoosh Type",
         StringArray { "Off", "Noise riser", "White wash", "Endless rise", "Endless rise + swell", "Sub rise" }, d.swoosh));
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "iType", 1 }, "Impact Type",
@@ -645,7 +701,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const float riserAmt    = get (P_riser);
     const float impactAmt   = get (P_impact);
     const int fType     = juce::jlimit (0, 5, (int) get (P_fType));
-    const int rMode     = juce::jlimit (0, 8, (int) get (P_rMode));
+    const int rMode     = juce::jlimit (0, 14, (int) get (P_rMode));
     const int sType     = juce::jlimit (0, 5, (int) get (P_sType));
     const int iType     = juce::jlimit (0, 5, (int) get (P_iType));
     const int curveType = juce::jlimit (0, 3, (int) get (P_curve));
@@ -797,9 +853,10 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                                : juce::dsp::StateVariableTPTFilterType::bandpass);
 
     // The step plan for this block (a Lift build has its live bar; the Build knob does not)
-    auto planShape = [rMode] (bool lift) { return rMode == 6 ? 1 : lift ? 0 : 2; };
+    auto planShape = [rMode] (bool lift) { return rMode == 6 ? 1 : lift ? (rMode == 9 ? 3 : 0) : 2; };
     const double planLen = autoActive ? buildLen : bars * barBeats;
-    StepPlan plan = makePlan (planShape (autoActive), planLen, barBeats, autoActive);
+    const int planBase = planBaseFor (rMode, planLen, barBeats);
+    StepPlan plan = makePlan (planShape (autoActive), planLen, barBeats, autoActive, planBase);
     bool planAuto = autoActive;
     const bool repeatOn = rMode != 0 && repeatAmt > 0.f;
     const double twoPi = juce::MathConstants<double>::twoPi;
@@ -901,7 +958,10 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         // ---- where we are in the step plan ----
         if (autoActive != planAuto)
         {
-            plan = makePlan (planShape (autoActive), autoActive ? buildLen : bars * barBeats, barBeats, autoActive);
+            {
+                const double l2 = autoActive ? buildLen : bars * barBeats;
+                plan = makePlan (planShape (autoActive), l2, barBeats, autoActive, planBaseFor (rMode, l2, barBeats));
+            }
             planAuto = autoActive;
         }
         // a Lift build rises with the repeat steps (planLift); the Build knob rises as turned
@@ -1009,8 +1069,35 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 ++recPos;
             }
         }
-        const double entry = autoActive && planMode (rMode)
-                                 ? juce::jmax (1.0, stepBeats (division > 0 ? division : plan.st[0], barBeats)) : 1.0;
+        double entry = autoActive && planMode (rMode)
+                           ? juce::jmax (1.0, stepBeats (division > 0 ? division : plan.st[0], barBeats)) : 1.0;
+        const RepPattern pat = autoActive && division == 0 ? patternFor (rMode) : RepPattern();
+        if (pat.n > 0)
+        {
+            // the first slice line at or after that point, across the plan's segments (a pattern
+            // segment's onsets, or a straight segment's lines): the repeat takes over on a slice
+            const double lenNow = plan.e[plan.n];
+            double best = lenNow;
+            for (int k = 0; k < plan.n && best >= lenNow; ++k)
+            {
+                const double a = plan.e[k], bnd = plan.e[k + 1], u = stepBeats (plan.st[k], barBeats);
+                if (plan.st[k] <= pat.maxStep)
+                {
+                    for (double c = 0.0; a + c * u < bnd - 1.0e-9 && best >= lenNow; c += pat.cell)
+                        for (int i = 0; i < pat.n; ++i)
+                        {
+                            const double t = a + (c + pat.on[i]) * u;
+                            if (t >= entry - 1.0e-9 && t < bnd - 1.0e-9) { best = t; break; }
+                        }
+                }
+                else
+                {
+                    const double t = juce::jmax (a, std::ceil (entry / u - 1.0e-9) * u);
+                    if (t < bnd - 1.0e-9) best = t;
+                }
+            }
+            entry = best;
+        }
         int wantStage = 0;
         // (never on the landing sample: the repeat ends exactly on the 1 of the drop)
         if (repeatOn && (autoActive || b > 1.0e-6f) && posBeats >= entry - 1.0e-9
@@ -1022,9 +1109,23 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         // a grid line falls on this sample if the previous sample was in an earlier slot
         // (a coarse line is also a fine line, so a step change never misses its downbeat)
         // (a Lift build counts its slices from its own start, so half notes sit on the bar in any meter)
-        const bool stutLine = autoActive
+        // (a pattern style: its onsets, counted from the start of the plan segment)
+        const bool usePat = pat.n > 0 && refStage > 0 && refStage <= pat.maxStep;
+        double segStart = 0.0;
+        if (usePat)
+            for (int k = 0; k < plan.n; ++k) if (posBeats >= plan.e[k] - 1.0e-9) segStart = plan.e[k];
+        const bool stutLine = usePat
+            ? patternSlot (pat, (p - buildStartPpq - segStart) / stutUnit) != patternSlot (pat, (pPrev - buildStartPpq - segStart) / stutUnit)
+            : autoActive
             ? std::floor ((p - buildStartPpq) / stutUnit + 1.0e-9) != std::floor ((pPrev - buildStartPpq) / stutUnit + 1.0e-9)
             : gridIdx (p, stutUnit) != gridIdx (pPrev, stutUnit);
+        // Octave arp: every other slice an octave up
+        auto arpRate = [&]() -> double
+        {
+            if (rMode != 13 || ! autoActive) return 1.0;
+            const long i = (long) std::floor ((p - buildStartPpq) / stutUnit + 1.0e-9);
+            return (i & 1) != 0 ? 2.0 : 1.0;
+        };
 
         if (wantStage == 0)
             stage = 0; // mix fades out below
@@ -1032,7 +1133,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         {
             if (stutLine) // wait for the next slice boundary so the loop starts on the grid
             {
-                const int want = juce::jlimit (32, histSize - 1, (int) std::lround (spb * stutUnit) + 2);
+                const int want = juce::jlimit (32, histSize - 1, (int) std::lround (spb * stutUnit * (usePat ? pat.maxGap : 1.0)) + 2);
                 if (liftRec)
                     captureLen = juce::jmax (32, recPos); // the build's own start, recorded above
                 else if (stage == 0 || want > captureLen)
@@ -1056,6 +1157,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 stage = wantStage;
                 sliceLen = juce::jmin (want, captureLen);
                 stutPos = 0;
+                sliceRate = arpRate();
                 sliceLog[sliceCount.load() % 256] = sampleIdx;
                 sliceCount.fetch_add (1);
                 sliceAge = 0;
@@ -1064,6 +1166,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         else if (stutLine && sliceLen > 0)
         {
             stutPos = 0; // re-lock every slice so it can never drift off the grid
+            sliceRate = arpRate();
             sliceLog[sliceCount.load() % 256] = sampleIdx;
             sliceCount.fetch_add (1);
             sliceAge = 0;
@@ -1106,7 +1209,7 @@ void SkyliftProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 if (pt > 0.f)
                     punch[c] = punchHp.processSample (c, st * mixAmt * pt);
             }
-            stutPos += 1.0;
+            stutPos += sliceRate;
             if (stutPos >= (double) sliceLen)
                 stutPos -= (double) sliceLen;
         }
