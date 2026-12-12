@@ -20,7 +20,9 @@ BASE_TREE=$("$GH" api "repos/$REPO/git/commits/$HEAD" --jq .tree.sha)
   first=1
   while IFS= read -r f; do
     f=${f#./}
-    sha=$("$GH" api "repos/$REPO/git/blobs" -f content="$(base64 -i "$f")" -f encoding=base64 --jq .sha)
+    # the content goes in a file (big images are too long for a command line)
+    { printf '{"encoding":"base64","content":"'; base64 -i "$f" | tr -d '\n'; printf '"}'; } > "$WORK/blob.json"
+    sha=$("$GH" api "repos/$REPO/git/blobs" --input "$WORK/blob.json" --jq .sha)
     [ $first = 1 ] || printf ','
     first=0
     mode=100644; [ -x "$f" ] && mode=100755

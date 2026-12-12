@@ -2395,8 +2395,8 @@ int main (int argc, char** argv)
             for (size_t n = 0; n < procs.size(); ++n)
             {
                 auto& proc = *procs[n];
+                proc.apvts.state.setProperty ("look", (int) ((n + (size_t) open) % 3), nullptr); // every look: skin, compact, classic
                 std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-                ed->setSize (960, 640);
                 pump (60);
                 PresetBox* box = nullptr;
                 for (auto* c : ed->getChildren())
@@ -2471,6 +2471,27 @@ int main (int argc, char** argv)
     {
         SkyliftProcessor proc;
         runPreset (0, nullptr, &proc, 0.6);
+        // the Ascend skin and the compact strip (at their default sizes and at 2x for Retina), then
+        // the 14 classic colour schemes
+        int shots = 0;
+        auto shoot = [&] (juce::AudioProcessorEditor& ed, const juce::String& name, float scale)
+        {
+            const auto img = ed.createComponentSnapshot (ed.getLocalBounds(), true, scale);
+            const auto png = outDir.getChildFile (name);
+            png.deleteFile();
+            juce::FileOutputStream os (png);
+            juce::PNGImageFormat().writeImageToStream (img, os);
+            ++shots;
+        };
+        for (int lk : { 1, 2 })
+        {
+            proc.apvts.state.setProperty ("look", lk, nullptr);
+            std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (600);
+            shoot (*ed, lk == 1 ? "interface.png" : "interface-compact.png", 1.f);
+            shoot (*ed, lk == 1 ? "interface-2x.png" : "interface-compact-2x.png", 2.f);
+        }
+        proc.apvts.state.setProperty ("look", 0, nullptr);
         for (int t = 0; t < kNumThemes; ++t)
         {
             proc.apvts.state.setProperty ("theme", t, nullptr);
@@ -2478,14 +2499,14 @@ int main (int argc, char** argv)
             ed->setSize (960, 640);
             juce::MessageManager::getInstance()->runDispatchLoopUntil (t == 0 ? 600 : 150); // let the display timer catch up
             const auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-            const auto png = outDir.getChildFile (t == 0 ? juce::String ("interface.png")
-                                                         : "interface-" + juce::String (t + 1).paddedLeft ('0', 2) + " "
+            ++shots;
+            const auto png = outDir.getChildFile ("interface-classic-" + juce::String (t + 1).paddedLeft ('0', 2) + " "
                                                                + juce::String (kThemes[t].name) + ".png");
             png.deleteFile();
             juce::FileOutputStream os (png);
             juce::PNGImageFormat().writeImageToStream (img, os);
         }
-        std::printf ("wrote %d interface screenshots\n", kNumThemes);
+        std::printf ("wrote %d interface screenshots\n", shots);
     }
 
     return failures == 0 ? 0 : 1;

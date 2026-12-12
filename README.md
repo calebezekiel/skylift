@@ -35,13 +35,13 @@ The Mac job also runs Apple's `auval` check on the Audio Unit. Open the "Check t
 - The status box shows HOST SYNC while your DAW transport is playing. When the transport is stopped, Ascend keeps time with its own clock at the host tempo (FREE CLOCK), so it still works but is not tied to your DAW's bars.
 - Tempo, time signature and bar positions are read from the host (Ableton, Logic, FL Studio, GarageBand all provide them).
 
-## Colour schemes
+## Looks and colour schemes
 
-Click the logo, the waveform icon or the gear icon (top right) to see all 14 color schemes by name; the power icon lights up while Ascend is working on the audio, and to pick a window size. Your choice is saved with your project.
+Ascend opens in its gold-and-night-sky look. Click the logo or the gear icon to switch to the compact strip (one row: preset, Build, LIFT, the six knobs, Length / Curve / Snap) or to Classic, which has the 14 color schemes. The power icon lights up while Ascend is working on the audio. Your choice is saved with your project.
 
 ## Resizing
 
-Drag the handle in the bottom-right corner, or click the logo and pick a window size (50% to 150%). Everything scales together, and the size is saved with your project.
+Drag the handle in the bottom-right corner, or click the logo or gear and pick a window size (65% to 150%). Everything scales together, and the size is saved with your project.
 
 ## Presets and dropdowns
 

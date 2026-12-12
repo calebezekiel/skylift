@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22)
 # Ascend (renamed from Skylift on 2026-12-11; the code and build targets keep the old name).
 # Mac: VST3 + AU.  Windows: VST3.
 # If your macOS is older than 10.15, change GIT_TAG below to 7.0.12.
-project(Skylift VERSION 0.10.0)
+project(Skylift VERSION 0.11.0)
 
 if(APPLE)
     set(PLUGIN_FORMATS VST3 AU)
@@ -36,6 +36,13 @@ juce_add_plugin(Skylift
     VST3_CATEGORIES Fx
     AU_MAIN_TYPE kAudioUnitType_Effect)
 
+# the Ascend skin (Caleb's art, cleaned by tools/skin/*.py)
+juce_add_binary_data(SkyliftSkin SOURCES
+    Source/skin/skin_full.jpg
+    Source/skin/skin_compact.jpg
+    Source/skin/knob_cap.png)
+set_target_properties(SkyliftSkin PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+
 target_sources(Skylift PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
@@ -49,6 +56,7 @@ target_compile_definitions(Skylift PUBLIC
 
 target_link_libraries(Skylift
     PRIVATE
+        SkyliftSkin
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -71,6 +79,7 @@ if(SKYLIFT_CHECK)
         JUCE_USE_CURL=0
         JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(SkyliftCheck PRIVATE
+        SkyliftSkin
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags)

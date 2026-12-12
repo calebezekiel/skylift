@@ -35,6 +35,8 @@ public:
     }
 
     void setTheme (int idx) { theme = &kThemes[juce::jlimit (0, kNumThemes - 1, idx)]; repaint(); }
+    // skin: the sparkles float over the painted scene inside the Build ring (no disc, no border)
+    void setSkin (bool on) { skin = on; repaint(); }
 
     // build: 0..1, level: 0..1 loudness, hasMusic: input present, onset: a hit just happened,
     // burst: the drop just fired.
@@ -148,13 +150,16 @@ public:
         g.saveState();
         g.reduceClipRegion (clip);
 
-        g.setGradientFill (ColourGradient (C (TC::portalA), ctr.x, ctr.y - area.getHeight() * 0.05f,
-                                           C (TC::portalB), ctr.x + area.getWidth() * 0.5f, ctr.y, true));
-        g.fillEllipse (area);
+        if (! skin)
+        {
+            g.setGradientFill (ColourGradient (C (TC::portalA), ctr.x, ctr.y - area.getHeight() * 0.05f,
+                                               C (TC::portalB), ctr.x + area.getWidth() * 0.5f, ctr.y, true));
+            g.fillEllipse (area);
+        }
 
         // inner glow that follows loudness
-        const Colour a1 = C (TC::a1);
-        const float glowA = 0.05f + 0.20f * lv + 0.35f * burst;
+        const Colour a1 = skin ? Colour (0xffffc860) : C (TC::a1);
+        const float glowA = (skin ? 0.5f : 1.f) * (0.05f + 0.20f * lv + 0.35f * burst);
         for (int i = 0; i < 6; ++i)
         {
             const float inset = area.getWidth() * 0.035f * (float) i;
@@ -175,6 +180,7 @@ public:
                     const float px = ctr.x + r * std::cos (a), py = ctr.y + r * std::sin (a);
                     if (j == 0) sp.startNewSubPath (px, py); else sp.lineTo (px, py);
                 }
+                if (skin) continue; // the art has its own light path
                 g.setColour (a1.withAlpha (0.07f + 0.10f * lv + 0.1f * b));
                 g.strokePath (sp, PathStrokeType (9.f * k, PathStrokeType::curved, PathStrokeType::rounded));
                 g.setColour (a1.brighter (0.5f).withAlpha (0.22f + 0.3f * lv + 0.2f * b));
@@ -200,7 +206,9 @@ public:
             }
 
         // atoms
-        const Colour cols[5] = { C (TC::a1), C (TC::a2), C (TC::text2), C (TC::spark4), C (TC::a1) };
+        const Colour cols[5] = { skin ? Colour (0xffffd27a) : C (TC::a1), skin ? Colour (0xfffff3d6) : C (TC::a2),
+                                 skin ? Colour (0xff8fe0ff) : C (TC::text2), skin ? Colour (0xffffffff) : C (TC::spark4),
+                                 skin ? Colour (0xffffc860) : C (TC::a1) };
         for (int i = 0; i < N; ++i)
         {
             const auto& p = parts[(size_t) i];
@@ -220,8 +228,11 @@ public:
         }
         g.restoreState();
 
-        g.setColour (C (TC::portalBorder));
-        g.drawEllipse (area, 2.f);
+        if (! skin)
+        {
+            g.setColour (C (TC::portalBorder));
+            g.drawEllipse (area, 2.f);
+        }
     }
 
 private:
@@ -235,4 +246,5 @@ private:
     float time = 0.f, act = 0.f, tap = 0.f, kick = 0.f, burst = 0.f, b = 0.f, lv = 0.04f;
     float mx = 0.f, my = 0.f;
     bool mouseIn = false;
+    bool skin = false;
 };

@@ -80,6 +80,12 @@ private:
     void renderBackground (float physScale);
     void drawSpectrum (juce::Graphics&, juce::Rectangle<float> area, int seed, int shape);
     void drawIcons (juce::Graphics&);
+    // 0 = Classic (the 14 colour schemes), 1 = Ascend skin, 2 = Ascend compact strip
+    void applyLook (int newLook);
+    void layoutSkin();
+    void paintSkin (juce::Graphics&);
+    juce::Rectangle<float> A (float x, float y, float w, float h) const { return { x * ks, y * ks, w * ks, h * ks }; }
+    int buildPct() const;
 
     using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
     using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
@@ -113,6 +119,12 @@ private:
     float bgScale = 0.f;
     float specLv = 0.f, specT = 0.f;
     bool activeLit = false;
+
+    int look = 1;
+    float ks = 1.f;                       // window pixels per art pixel (the art is 3840 wide)
+    juce::Image artFull, artCompact, artCap;
+    juce::Rectangle<float> pills[6], buildPill;
+    int shownPct = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SkyliftEditor)
 };

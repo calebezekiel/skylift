@@ -1,10 +1,26 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
 #include <array>
 
 namespace
 {
     const char* kCardNames[6] = { "FILTER RISE", "BEAT REPEAT", "DIVISION", "SWOOSH", "IMPACT", "SPACE" };
     const char* kStateNames[5] = { "IDLE", "ARMED: WAITING FOR THE BAR", "BUILDING", "AT PEAK", "DROPPING ON THE NEXT LINE" };
+    const char* kSkinStates[5] = { "IDLE", "ARMED", "BUILDING", "AT PEAK", "DROPPING" };
+
+    // window sizes per look: base width (the 100% size) and aspect (width / height)
+    constexpr int kBaseW[3] = { 960, 1200, 1400 };
+    constexpr double kAspect[3] = { 960.0 / 640.0, 3840.0 / 1920.0, 3840.0 / 500.0 };
+    constexpr int kMinW[3] = { 600, 780, 900 };
+    constexpr int kMaxW[3] = { 1920, 2400, 2800 };
+    const char* kWidthKey[3] = { "editorW", "editorWSkin", "editorWCompact" };
+
+    // art geometry (pixels of the 3840-wide art). Full skin: knob centres, cards left then right.
+    constexpr float kKnobX[6] = { 332.f, 332.f, 332.f, 2912.f, 2912.f, 2912.f };
+    constexpr float kKnobY[6] = { 495.f, 928.f, 1348.f, 495.f, 928.f, 1348.f };
+    // compact strip (art cropped to 3840 x 500)
+    constexpr float kCompactKnobX[6] = { 1930.f, 2147.f, 2366.f, 2585.f, 2803.f, 3022.f };
+    constexpr float kCompactKnobY = 282.f;
 
     void fillCombo (juce::AudioProcessorValueTreeState& v, const char* id, juce::ComboBox& box)
     {
@@ -89,15 +105,23 @@ SkyliftEditor::SkyliftEditor (SkyliftProcessor& p)
 
     lastOnsets = proc.onsetCount.load();
     lastDrops  = proc.dropCount.load();
-    setThemeIndex (themeIdx);
 
-    // Resizable: drag the corner handle, or pick a size from the logo menu.
-    // The whole interface scales together, and the size is remembered with the project.
+    // the skin's value read-outs are painted by the editor under each knob
+    {
+        juce::Slider* ks6[6] = { &filter, &repeat, &snare, &riser, &impact, &space };
+        for (int i = 0; i < 6; ++i)
+            ks6[i]->onValueChange = [this, i] { if (look == 1) repaint (pills[i].expanded (2.f).toNearestInt()); };
+    }
+    build.onValueChange = [this] { const int p = buildPct(); if (look != 0 && p != shownPct) { shownPct = p; repaint (buildPill.expanded (2.f).toNearestInt()); } };
+
+    artFull    = juce::ImageCache::getFromMemory (BinaryData::skin_full_jpg, BinaryData::skin_full_jpgSize);
+    artCompact = juce::ImageCache::getFromMemory (BinaryData::skin_compact_jpg, BinaryData::skin_compact_jpgSize);
+    artCap     = juce::ImageCache::getFromMemory (BinaryData::knob_cap_png, BinaryData::knob_cap_pngSize);
+
+    // Resizable: drag the corner handle, or pick a size from the logo / gear menu.
+    // The whole interface scales together, and the look and size are remembered with the project.
     setResizable (true, true);
-    setResizeLimits (600, 400, 1920, 1280);
-    getConstrainer()->setFixedAspectRatio (960.0 / 640.0);
-    const int savedW = juce::jlimit (600, 1920, (int) proc.apvts.state.getProperty ("editorW", 960));
-    setSize (savedW, juce::roundToInt ((double) savedW * 640.0 / 960.0));
+    applyLook (juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("look", 1)));
 
     lastTick = juce::Time::getMillisecondCounterHiRes();
     startTimerHz (30);
@@ -151,7 +175,60 @@ void SkyliftEditor::setThemeIndex (int idx)
         b->setColour (juce::ComboBox::backgroundColourId, C (TC::dd));
         b->setColour (juce::ComboBox::outlineColourId, C (TC::border));
         b->setColour (juce::ComboBox::arrowColourId, C (TC::muted));
+        if (look != 0)
+            b->setColour (juce::ComboBox::textColourId, juce::Colour (SkyliftLookAndFeel::skinCream));
     }
+    bgCache = {};
+    repaint();
+}
+
+int SkyliftEditor::buildPct() const
+{
+    const float v = proc.autoDriving.load() ? proc.buildLevel.load() : (float) build.getValue();
+    return juce::roundToInt (juce::jlimit (0.f, 1.f, v) * 100.f);
+}
+
+void SkyliftEditor::applyLook (int newLook)
+{
+    look = juce::jlimit (0, 2, newLook);
+    proc.apvts.state.setProperty ("look", look, nullptr);
+    laf.setSkin (look != 0, artCap);
+    portal.setSkin (look != 0);
+
+    // the compact strip has no type menus (they stay set; the full view changes them)
+    for (auto* b : { &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
+        b->setVisible (look != 2);
+
+    juce::Slider* knobs[6] = { &filter, &repeat, &snare, &riser, &impact, &space };
+    for (auto* k : knobs)
+    {
+        auto& pr = k->getProperties();
+        pr.set ("arcR", look == 2 ? 0.86 : 0.853);
+        pr.set ("arcW", look == 2 ? 0.10 : 0.16);
+        pr.set ("capR", look == 2 ? 0.72 : 0.693);
+        if (look != 0)
+            k->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        k->setPopupDisplayEnabled (look == 2, true, this); // the strip shows the value while dragging
+    }
+    build.getProperties().set ("arcR", look == 2 ? 0.89 : 0.88);
+    build.getProperties().set ("arcW", look == 2 ? 0.07 : 0.145);
+    for (auto* b : { &barsBox, &curveBox, &snapBox })
+        b->getProperties().set ("rpad", look == 2 ? 0.67 : 1.05);
+    presetBox.getProperties().set ("rpad", look == 2 ? 0.75 : 1.05);
+    for (auto* b : { &fBox, &rBox, &sBox, &iBox, &snBox, &spBox })
+        b->getProperties().set ("rpad", 1.05);
+
+    setThemeIndex (themeIdx);
+    shownPct = -1;
+    bgCache = {};
+
+    const int savedW = juce::jlimit (kMinW[look], kMaxW[look], (int) proc.apvts.state.getProperty (kWidthKey[look], kBaseW[look]));
+    getConstrainer()->setFixedAspectRatio (0.0);
+    setResizeLimits (kMinW[look], juce::roundToInt (kMinW[look] / kAspect[look]),
+                     kMaxW[look], juce::roundToInt (kMaxW[look] / kAspect[look]));
+    getConstrainer()->setFixedAspectRatio (kAspect[look]);
+    setSize (savedW, juce::roundToInt ((double) savedW / kAspect[look]));
+    resized(); // same size, new look: lay out again
     repaint();
 }
 
@@ -159,7 +236,12 @@ void SkyliftEditor::showThemeMenu()
 {
     juce::PopupMenu m;
     m.setLookAndFeel (&laf);
-    m.addSectionHeader ("Color scheme");
+    m.addSectionHeader ("Look");
+    m.addItem (200, "Ascend", true, look == 1);
+    m.addItem (201, "Ascend compact strip", true, look == 2);
+    m.addItem (202, "Classic", true, look == 0);
+    m.addSeparator();
+    m.addSectionHeader ("Classic color scheme");
     for (int i = 0; i < kNumThemes; ++i)
     {
         juce::Image img (juce::Image::ARGB, 18, 18, true);
@@ -182,7 +264,7 @@ void SkyliftEditor::showThemeMenu()
 
         juce::PopupMenu::Item item (kThemes[i].name);
         item.itemID = i + 1;
-        item.isTicked = (i == themeIdx);
+        item.isTicked = (look == 0 && i == themeIdx);
         item.image = std::move (icon);
         m.addItem (std::move (item));
     }
@@ -192,7 +274,7 @@ void SkyliftEditor::showThemeMenu()
     static const int kSizes[5] = { 65, 80, 100, 125, 150 };
     for (int i = 0; i < 5; ++i)
     {
-        const bool ticked = std::abs (getWidth() - 960 * kSizes[i] / 100) < 24;
+        const bool ticked = std::abs (getWidth() - kBaseW[look] * kSizes[i] / 100) < 24;
         m.addItem (100 + i, juce::String (kSizes[i]) + "%", true, ticked);
     }
 
@@ -203,14 +285,20 @@ void SkyliftEditor::showThemeMenu()
                      [safe] (int r)
                      {
                          if (safe == nullptr || r <= 0) return;
-                         if (r >= 100)
+                         if (r >= 200)
+                             safe->applyLook (r == 200 ? 1 : r == 201 ? 2 : 0);
+                         else if (r >= 100)
                          {
                              const int pct = std::array<int, 5> { 65, 80, 100, 125, 150 }[(size_t) (r - 100)];
-                             const int w = 960 * pct / 100;
-                             safe->setSize (w, juce::roundToInt ((double) w * 640.0 / 960.0));
+                             const int lk = safe->look;
+                             const int w = juce::jlimit (kMinW[lk], kMaxW[lk], kBaseW[lk] * pct / 100);
+                             safe->setSize (w, juce::roundToInt ((double) w / kAspect[lk]));
                          }
                          else
+                         {
                              safe->setThemeIndex (r - 1);
+                             if (safe->look != 0) safe->applyLook (0);
+                         }
                      });
 }
 
@@ -310,6 +398,11 @@ void SkyliftEditor::timerCallback()
         shownLevel = b;
     }
     wasDriving = driving;
+    if (look != 0)
+    {
+        const int p = buildPct();
+        if (p != shownPct) { shownPct = p; repaint (buildPill.expanded (2.f).toNearestInt()); }
+    }
 
     if (st != state || sy != synced)
     {
@@ -415,6 +508,14 @@ void SkyliftEditor::renderBackground (float physScale)
     const int w = getWidth(), h = getHeight();
     bgCache = Image (Image::ARGB, jmax (1, roundToInt ((float) w * physScale)), jmax (1, roundToInt ((float) h * physScale)), true);
     bgTheme = themeIdx; bgW = w; bgScale = physScale;
+    if (look != 0)
+    {
+        // the art, scaled once per window size (and screen density)
+        const auto& art = look == 1 ? artFull : artCompact;
+        if (art.isValid())
+            bgCache = SkyliftLookAndFeel::scaledTo (art, bgCache.getWidth(), bgCache.getHeight());
+        return;
+    }
     Graphics g (bgCache);
     g.addTransform (AffineTransform::scale (physScale));
     auto R = [this] (float x, float y, float ww, float hh) { return Rectangle<float> (x * sc, y * sc, ww * sc, hh * sc); };
@@ -653,8 +754,9 @@ void SkyliftEditor::renderBackground (float physScale)
 void SkyliftEditor::drawSpectrum (juce::Graphics& g, juce::Rectangle<float> area, int seed, int shape)
 {
     using namespace juce;
-    const Colour a1 = laf.col (TC::a1), sp = laf.col (TC::spark4);
-    const float bw = 4.f * sc;
+    const Colour a1 = look != 0 ? Colour (SkyliftLookAndFeel::skinBlue) : laf.col (TC::a1);
+    const Colour sp = look != 0 ? Colour (SkyliftLookAndFeel::skinBlueHi) : laf.col (TC::spark4);
+    const float bw = look != 0 ? juce::jmax (3.f, 16.f * ks) : 4.f * sc;
     const int n = jmax (1, (int) (area.getWidth() / bw));
     for (int i = 0; i < n; ++i)
     {
@@ -742,6 +844,11 @@ void SkyliftEditor::paint (juce::Graphics& g)
     if (bgCache.isNull() || bgW != getWidth() || bgTheme != themeIdx || std::abs (bgScale - phys) > 0.01f)
         renderBackground (phys);
     g.drawImageTransformed (bgCache, AffineTransform::scale (1.f / bgScale));
+    if (look != 0)
+    {
+        paintSkin (g);
+        return;
+    }
 
     drawSpectrum (g, specL, 11, 0);
     drawSpectrum (g, specR, 23, 1);
@@ -774,8 +881,13 @@ void SkyliftEditor::paint (juce::Graphics& g)
 
 void SkyliftEditor::resized()
 {
+    proc.apvts.state.setProperty (kWidthKey[look], getWidth(), nullptr);
+    if (look != 0)
+    {
+        layoutSkin();
+        return;
+    }
     sc = (float) getWidth() / 960.f;
-    proc.apvts.state.setProperty ("editorW", getWidth(), nullptr);
     auto R = [this] (float x, float y, float w, float h)
     {
         return juce::Rectangle<float> (x * sc, y * sc, w * sc, h * sc);
@@ -827,4 +939,131 @@ void SkyliftEditor::resized()
     curveBox.setBounds (R (736.f, 530.f, 86.f, 28.f).toNearestInt());
     snapBox.setBounds  (R (832.f, 530.f, 86.f, 28.f).toNearestInt());
     bgCache = {}; // redraw the static parts at the new size
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Ascend skin (0.11): Caleb's art (cleaned of its painted-in values by tools/skin) is the
+// background; knobs, rings, read-outs, menus, meters and the sparkles are drawn live on top.
+// Every number below is a position in the 3840-pixel-wide art.
+
+void SkyliftEditor::layoutSkin()
+{
+    ks = (float) getWidth() / 3840.f;
+    juce::Slider* knobs[6] = { &filter, &repeat, &snare, &riser, &impact, &space };
+    juce::ComboBox* boxes[6] = { &fBox, &rBox, &snBox, &sBox, &iBox, &spBox };
+    for (auto* k : knobs) k->setVisible (true);
+
+    if (look == 1)
+    {
+        for (int i = 0; i < 6; ++i)
+        {
+            const float x = kKnobX[i], y = kKnobY[i];
+            knobs[i]->setBounds (A (x - 150.f, y - 150.f, 300.f, 300.f).toNearestInt());
+            pills[i] = A (x - 101.f, y + 67.f, 215.f, 78.f);
+            const float bx0 = i < 3 ? 630.f : 3212.f, bx1 = i < 3 ? 1090.f : 3678.f;
+            boxes[i]->setBounds (A (bx0, y - 42.f, bx1 - bx0, 82.f).toNearestInt());
+        }
+        build.setBounds  (A (1932.f - 360.f, 1123.f - 360.f, 720.f, 720.f).toNearestInt());
+        portal.setBounds (A (1932.f - 248.f, 1123.f - 248.f, 496.f, 496.f).toNearestInt());
+        buildPill = A (1750.f, 1325.f, 340.f, 90.f);
+        startBtn.setBounds  (A (1580.f, 1440.f, 690.f, 155.f).toNearestInt());
+        presetBox.setBounds (A (552.f, 1622.f, 528.f, 78.f).toNearestInt());
+        barsBox.setBounds   (A (1535.f, 1622.f, 358.f, 78.f).toNearestInt());
+        curveBox.setBounds  (A (2333.f, 1622.f, 402.f, 78.f).toNearestInt());
+        snapBox.setBounds   (A (3157.f, 1622.f, 364.f, 78.f).toNearestInt());
+        specL = A (200.f, 46.f, 633.f, 108.f);
+        specR = A (2578.f, 46.f, 574.f, 108.f);
+        specB = A (95.f, 1750.f, 3650.f, 125.f);
+        statusChip = A (910.f, 30.f, 365.f, 130.f);
+        logoRect   = A (1540.f, 0.f, 760.f, 190.f);
+        iconWave   = A (3233.f, 30.f, 124.f, 124.f);
+        iconGear   = A (3405.f, 30.f, 124.f, 124.f);
+        iconPower  = A (3574.f, 30.f, 124.f, 124.f);
+    }
+    else
+    {
+        for (int i = 0; i < 6; ++i)
+        {
+            knobs[i]->setBounds (A (kCompactKnobX[i] - 100.f, kCompactKnobY - 100.f, 200.f, 200.f).toNearestInt());
+            pills[i] = {};
+        }
+        build.setBounds  (A (1351.f - 200.f, 266.f - 200.f, 400.f, 400.f).toNearestInt());
+        portal.setBounds (A (1351.f - 142.f, 266.f - 142.f, 284.f, 284.f).toNearestInt());
+        buildPill = A (1255.f, 407.f, 190.f, 63.f);
+        startBtn.setBounds  (A (1562.f, 214.f, 170.f, 86.f).toNearestInt());
+        presetBox.setBounds (A (785.f, 194.f, 357.f, 78.f).toNearestInt());
+        barsBox.setBounds   (A (3170.f, 225.f, 160.f, 72.f).toNearestInt());
+        curveBox.setBounds  (A (3348.f, 225.f, 167.f, 72.f).toNearestInt());
+        snapBox.setBounds   (A (3535.f, 225.f, 162.f, 72.f).toNearestInt());
+        specL = specR = specB = {};
+        statusChip = A (262.f, 362.f, 300.f, 65.f);
+        logoRect   = A (60.f, 60.f, 640.f, 250.f);
+        iconWave   = {};
+        iconGear   = A (3715.f, 212.f, 90.f, 90.f);
+        iconPower  = {};
+    }
+    bgCache = {};
+}
+
+void SkyliftEditor::paintSkin (juce::Graphics& g)
+{
+    using namespace juce;
+    const Colour gold (SkyliftLookAndFeel::skinGold), cream (SkyliftLookAndFeel::skinCream);
+    const Colour blue (SkyliftLookAndFeel::skinBlue), hi (SkyliftLookAndFeel::skinBlueHi);
+    const int st = jlimit (0, 4, state);
+
+    if (look == 1)
+    {
+        drawSpectrum (g, specL, 11, 0);
+        drawSpectrum (g, specR, 23, 1);
+        drawSpectrum (g, specB, 37, 2);
+
+        // the value under each knob
+        juce::Slider* knobs[6] = { &filter, &repeat, &snare, &riser, &impact, &space };
+        g.setFont (Font (FontOptions (52.f * ks, Font::bold)));
+        g.setColour (cream);
+        for (int i = 0; i < 6; ++i)
+            g.drawFittedText (knobs[i]->getTextFromValue (knobs[i]->getValue()), pills[i].reduced (14.f * ks, 0.f).toNearestInt(),
+                              Justification::centred, 1);
+
+        // status: light, state, clock
+        const auto dot = A (951.f, 78.f, 28.f, 28.f);
+        g.setColour (blue.withAlpha (st != 0 ? 0.35f : 0.12f));
+        g.fillEllipse (dot.expanded (9.f * ks));
+        g.setColour (st != 0 ? hi : blue.withAlpha (0.55f));
+        g.fillEllipse (dot);
+        Font sf (FontOptions (44.f * ks, Font::bold));
+        sf.setExtraKerningFactor (0.06f);
+        g.setFont (sf);
+        g.setColour (gold);
+        g.drawFittedText (kSkinStates[st], A (1000.f, 46.f, 262.f, 54.f).toNearestInt(), Justification::centredLeft, 1);
+        Font sm (FontOptions (30.f * ks));
+        sm.setExtraKerningFactor (0.15f);
+        g.setFont (sm);
+        g.setColour (synced ? cream : cream.withAlpha (0.6f));
+        g.drawText (synced ? "HOST SYNC" : "FREE CLOCK", A (1000.f, 100.f, 262.f, 40.f), Justification::centredLeft);
+
+        // the power icon glows while Ascend is working on the audio
+        if (activeLit)
+        {
+            const auto pc = iconPower.getCentre();
+            const float r = iconPower.getWidth() * 0.5f;
+            g.setColour (hi.withAlpha (0.16f));
+            g.fillEllipse (pc.x - r, pc.y - r, r * 2.f, r * 2.f);
+            g.setColour (hi.withAlpha (0.75f));
+            g.drawEllipse (pc.x - r * 0.9f, pc.y - r * 0.9f, r * 1.8f, r * 1.8f, jmax (1.f, 4.f * ks));
+        }
+    }
+    else
+    {
+        Font sf (FontOptions (36.f * ks, Font::bold));
+        sf.setExtraKerningFactor (0.08f);
+        g.setFont (sf);
+        g.setColour (st != 0 ? gold : gold.withAlpha (0.7f));
+        g.drawText (kSkinStates[st], statusChip, Justification::centred);
+    }
+
+    g.setFont (Font (FontOptions ((look == 1 ? 54.f : 40.f) * ks, Font::bold)));
+    g.setColour (cream);
+    g.drawText (String (buildPct()) + "%", buildPill, Justification::centred);
 }

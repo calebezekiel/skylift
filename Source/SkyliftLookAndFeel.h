@@ -30,10 +30,148 @@ public:
         setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     }
 
+    // ---- the Ascend skin (0.11): Caleb's art underneath, only the moving parts drawn here ----
+    bool isSkin() const { return skin; }
+
+    void setSkin (bool on, const juce::Image& capImage)
+    {
+        skin = on;
+        cap = capImage;
+        capScaled = {};
+        if (! on) { setTheme (themeIdx); return; }
+        setColour (juce::ComboBox::textColourId, juce::Colour (skinCream));
+        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xf00a1222));
+        setColour (juce::PopupMenu::textColourId, juce::Colour (skinCream));
+        setColour (juce::PopupMenu::headerTextColourId, juce::Colour (skinGold));
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff6b5226));
+        setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+        setColour (juce::BubbleComponent::backgroundColourId, juce::Colour (0xf00a1222));
+        setColour (juce::BubbleComponent::outlineColourId, juce::Colour (skinGold));
+        setColour (juce::TooltipWindow::textColourId, juce::Colour (skinCream));
+    }
+
+    static constexpr juce::uint32 skinGold = 0xffe8c77a, skinCream = 0xfff3ead8,
+                                  skinBlue = 0xff1e8fff, skinBlueHi = 0xff8fe0ff;
+
+    // Big downscales: halve with 2x2 averaging, then one last smooth step (sharp on Retina,
+    // no shimmer). Used for the art and the knob cap, once per size.
+    static juce::Image scaledTo (const juce::Image& src, int w, int h)
+    {
+        using namespace juce;
+        w = jmax (1, w); h = jmax (1, h);
+        Image cur = src;
+        while (cur.getWidth() >= w * 2 && cur.getHeight() >= h * 2)
+        {
+            Image half (Image::ARGB, jmax (1, cur.getWidth() / 2), jmax (1, cur.getHeight() / 2), true);
+            Graphics g (half);
+            g.setImageResamplingQuality (Graphics::mediumResamplingQuality);
+            g.drawImageTransformed (cur, AffineTransform::scale ((float) half.getWidth() / (float) cur.getWidth(),
+                                                                 (float) half.getHeight() / (float) cur.getHeight()));
+            cur = half;
+        }
+        Image out (Image::ARGB, w, h, true);
+        Graphics g (out);
+        g.setImageResamplingQuality (Graphics::highResamplingQuality);
+        g.drawImageTransformed (cur, AffineTransform::scale ((float) w / (float) cur.getWidth(), (float) h / (float) cur.getHeight()));
+        return out;
+    }
+
+    void drawSkinKnob (juce::Graphics& g, juce::Rectangle<float> bounds, float pos,
+                       float startAngle, float endAngle, juce::Slider& s)
+    {
+        using namespace juce;
+        const auto c = bounds.getCentre();
+        const float half = jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f;
+        auto& pr = s.getProperties();
+        const bool big = (bool) pr.getWithDefault ("big", false);
+        if (big && pr.contains ("shown"))
+            pos = jlimit (0.f, 1.f, (float) (double) pr["shown"]);
+        const float aR = half * (float) (double) pr.getWithDefault ("arcR", 0.85);
+        const float aW = half * (float) (double) pr.getWithDefault ("arcW", 0.16);
+        const float capR = half * (float) (double) pr.getWithDefault ("capR", 0.0);
+        const float angle = startAngle + pos * (endAngle - startAngle);
+        const Colour blue (skinBlue), hi (skinBlueHi);
+
+        // dark track with a fine gold edge
+        Path track;
+        track.addCentredArc (c.x, c.y, aR, aR, 0.f, startAngle, endAngle, true);
+        g.setColour (Colour (0xff050b18));
+        g.strokePath (track, PathStrokeType (aW, PathStrokeType::curved, PathStrokeType::butt));
+        g.setColour (Colour (skinGold).withAlpha (0.22f));
+        for (float e : { -0.5f, 0.5f })
+        {
+            Path edge;
+            edge.addCentredArc (c.x, c.y, aR + e * aW, aR + e * aW, 0.f, startAngle, endAngle, true);
+            g.strokePath (edge, PathStrokeType (jmax (0.6f, aW * 0.05f)));
+        }
+
+        // the lit arc: soft glow, blue body, bright core
+        if (pos > 0.002f)
+        {
+            Path lit;
+            lit.addCentredArc (c.x, c.y, aR, aR, 0.f, startAngle, angle, true);
+            g.setColour (blue.withAlpha (0.10f));
+            g.strokePath (lit, PathStrokeType (aW * 2.4f, PathStrokeType::curved, PathStrokeType::rounded));
+            g.setColour (blue.withAlpha (0.22f));
+            g.strokePath (lit, PathStrokeType (aW * 1.5f, PathStrokeType::curved, PathStrokeType::rounded));
+            g.setColour (blue);
+            g.strokePath (lit, PathStrokeType (aW * 0.82f, PathStrokeType::curved, PathStrokeType::butt));
+            g.setColour (hi.withAlpha (0.9f));
+            g.strokePath (lit, PathStrokeType (aW * 0.28f, PathStrokeType::curved, PathStrokeType::butt));
+            if (big) // segmented like the art
+            {
+                g.setColour (Colour (0xff050b18).withAlpha (0.55f));
+                const float r0 = aR - aW * 0.45f, r1 = aR + aW * 0.45f;
+                for (float a = startAngle + 0.045f; a < angle; a += 0.045f)
+                    g.drawLine (c.x + r0 * std::sin (a), c.y - r0 * std::cos (a), c.x + r1 * std::sin (a), c.y - r1 * std::cos (a), jmax (0.8f, aW * 0.035f));
+            }
+            // a bright bead at the end of the arc
+            const float ex = c.x + aR * std::sin (angle), ey = c.y - aR * std::cos (angle);
+            const float br = jmax (1.5f, aW * (big ? 0.34f : 0.42f));
+            g.setColour (hi.withAlpha (0.25f));
+            g.fillEllipse (ex - br * 2.2f, ey - br * 2.2f, br * 4.4f, br * 4.4f);
+            g.setColour (Colours::white);
+            g.fillEllipse (ex - br, ey - br, br * 2.f, br * 2.f);
+        }
+
+        if (capR <= 0.f)
+            return;
+
+        // top marker
+        const float mr = aR + aW * 0.95f, md = jmax (1.f, aW * 0.16f);
+        g.setColour (hi.withAlpha (0.85f));
+        g.fillEllipse (c.x - md, c.y - mr - md, md * 2.f, md * 2.f);
+
+        // the gold cap from the art (fixed lighting), scaled once per size
+        const float phys = jlimit (1.f, 3.f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        const int px = roundToInt (capR * 2.f * phys);
+        if (cap.isValid())
+        {
+            if (capScaled.getWidth() != px)
+                capScaled = scaledTo (cap, px, px);
+            g.drawImageTransformed (capScaled, AffineTransform::scale (1.f / phys).translated (c.x - capR, c.y - capR));
+        }
+        // pointer
+        const float p0 = capR * 0.38f, p1 = capR * 0.86f;
+        const float sx = std::sin (angle), sy = -std::cos (angle);
+        g.setColour (Colours::black.withAlpha (0.45f));
+        g.drawLine (c.x + p0 * sx, c.y + p0 * sy + capR * 0.03f, c.x + p1 * sx, c.y + p1 * sy + capR * 0.03f, capR * 0.12f);
+        g.setColour (Colour (0xfffbf3df));
+        Path ptr;
+        ptr.startNewSubPath (c.x + p0 * sx, c.y + p0 * sy);
+        ptr.lineTo (c.x + p1 * sx, c.y + p1 * sy);
+        g.strokePath (ptr, PathStrokeType (capR * 0.075f, PathStrokeType::curved, PathStrokeType::rounded));
+    }
+
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
                            float startAngle, float endAngle, juce::Slider& s) override
     {
         using namespace juce;
+        if (skin)
+        {
+            drawSkinKnob (g, Rectangle<float> ((float) x, (float) y, (float) w, (float) h), pos, startAngle, endAngle, s);
+            return;
+        }
 
         const auto bounds = Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
         const auto c = bounds.getCentre();
@@ -181,6 +319,28 @@ public:
                                bool highlighted, bool down) override
     {
         using namespace juce;
+        if (skin)
+        {
+            // the art has the LIFT button: dim it while idle, let it glow while a Lift runs
+            const float lit = (float) (double) b.getProperties().getWithDefault ("lit", 0.0);
+            const auto r = b.getLocalBounds().toFloat();
+            const auto pill = r.reduced (r.getHeight() * 0.10f, r.getHeight() * 0.12f);
+            const float corner = pill.getHeight() * 0.5f;
+            if (lit > 0.01f)
+                for (int k = 3; k >= 1; --k)
+                {
+                    g.setColour (Colour (0xffffc45a).withAlpha (0.10f * lit));
+                    g.fillRoundedRectangle (pill.expanded ((float) k * pill.getHeight() * 0.05f), corner + (float) k * 2.f);
+                }
+            g.setColour (Colours::black.withAlpha (0.46f * (1.f - lit) * (down ? 0.7f : 1.f)));
+            g.fillRoundedRectangle (pill, corner);
+            if (highlighted || down)
+            {
+                g.setColour (Colours::white.withAlpha (down ? 0.10f : 0.06f));
+                g.fillRoundedRectangle (pill, corner);
+            }
+            return;
+        }
         const auto r = b.getLocalBounds().toFloat().reduced (8.f);
         const Colour accent ((uint32) (int64) b.getProperties().getWithDefault ("accent", (int64) 0xff5ee1ff));
         const float lit = (float) (double) b.getProperties().getWithDefault ("lit", 0.0); // 0..1 activity glow
@@ -215,6 +375,11 @@ public:
         return l;
     }
 
+    void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bool down) override
+    {
+        if (! skin) LookAndFeel_V4::drawButtonText (g, b, over, down); // the skin's art has the word
+    }
+
     juce::Font getTextButtonFont (juce::TextButton&, int buttonHeight) override
     {
         juce::Font f (juce::FontOptions ((float) buttonHeight * 0.34f, juce::Font::bold));
@@ -224,13 +389,14 @@ public:
 
     juce::Font getComboBoxFont (juce::ComboBox& box) override
     {
-        return juce::Font (juce::FontOptions ((float) box.getHeight() * 0.50f));
+        return juce::Font (juce::FontOptions ((float) box.getHeight() * (skin ? 0.50f : 0.50f)));
     }
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int,
                        juce::ComboBox& box) override
     {
         using namespace juce;
+        if (skin) return; // the art has the box and its arrow
         const auto r = Rectangle<float> (0.f, 0.f, (float) w, (float) h).reduced (0.5f);
         // pill: dark fill, thin light rim
         const float rad = r.getHeight() * 0.5f;
@@ -252,10 +418,20 @@ public:
     void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
     {
         const int hh = box.getHeight();
+        if (skin)
+        {
+            const int rp = juce::roundToInt ((float) hh * (float) (double) box.getProperties().getWithDefault ("rpad", 1.05));
+            label.setBounds (hh * 3 / 10, 0, juce::jmax (10, box.getWidth() - hh * 3 / 10 - rp), hh);
+            label.setFont (getComboBoxFont (box));
+            label.setJustificationType (juce::Justification::centredLeft);
+            return;
+        }
         label.setBounds (hh * 4 / 10, 1, box.getWidth() - hh - hh * 2 / 10, hh - 2);
         label.setFont (getComboBoxFont (box));
     }
 
 private:
     int themeIdx = 0;
+    bool skin = false;
+    juce::Image cap, capScaled;
 };
