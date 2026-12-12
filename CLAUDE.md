@@ -23,6 +23,11 @@ The Mac package is unsigned: tell the user to right-click it and choose Open.
 
 Since 2026-12-10 this Mac has the Command Line Tools (git, clang). CMake 4.5.1 and gh 2.107.0 (official release archives, sha256 checked) are in `~/.local/skylift-tools/`; gh is logged in (keychain). Local build of the check: `cmake -B build -DCMAKE_BUILD_TYPE=Release -DSKYLIFT_CHECK=ON && cmake --build build --target SkyliftCheck -j 16` (a full check run takes a while; pass a section list for quick runs). The project folder is a local git repo (branch `safety/pre-audit-2026-12-10` = state before the repair). Pushing to GitHub still goes through `GH=~/.local/skylift-tools/gh_2.107.0_macOS_amd64/bin/gh tools/push-via-api.sh calebezekiel/skylift "message"`. The repo is private `calebezekiel/skylift`.
 
+## Where the installers go (owner, 2026-12-12)
+
+- The latest installers sit at the top of this folder: `00 INSTALL ASCEND (latest).pkg` and `00 INSTALL ASCEND (latest) Windows.zip`, replaced on every build by `tools/ship-local.sh <Ascend.vst3> <Ascend.component> [Windows.zip]`; every version is kept in `releases/`.
+- `tools/make-installer.sh` (used by the CI too) makes the bundles non-relocatable and its preinstall removes every old Ascend and Skylift (VST3 + AU) in /Library and ~/Library. Without that, 0.9's VST3 followed an old copy elsewhere and never reached /Library.
+
 ## Layout
 
 - `Source/PluginProcessor.*`: parameters, DSP, host-beat-grid timing, quantized Lift (auto build) and Drop.

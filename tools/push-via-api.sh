@@ -26,7 +26,7 @@ BASE_TREE=$("$GH" api "repos/$REPO/git/commits/$HEAD" --jq .tree.sha)
     mode=100644; [ -x "$f" ] && mode=100755
     printf '{"path":"%s","mode":"%s","type":"blob","sha":"%s"}' "$f" "$mode" "$sha"
     echo "uploaded $f" >&2
-  done < <(find . -type f ! -name .DS_Store ! -path './installers/*' ! -path './check/*' ! -path './build/*' ! -path './.git/*' | sort)
+  done < <(find . -type f ! -name .DS_Store ! -path './installers/*' ! -path './releases/*' ! -name '00 INSTALL*' ! -path './check/*' ! -path './build/*' ! -path './.git/*' | sort)
   printf ']}'
 } > "$WORK/tree.json"
 TREE=$("$GH" api "repos/$REPO/git/trees" --input "$WORK/tree.json" --jq .sha)

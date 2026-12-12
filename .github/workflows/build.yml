@@ -31,11 +31,7 @@ jobs:
           mkdir -p root/vst3 root/au
           cp -R "$VST3" root/vst3/
           cp -R "$AU" root/au/
-          pkgbuild --root root/vst3 --identifier com.ascend.ascend.vst3 \
-            --install-location "/Library/Audio/Plug-Ins/VST3" vst3.pkg
-          pkgbuild --root root/au --identifier com.ascend.ascend.au \
-            --install-location "/Library/Audio/Plug-Ins/Components" au.pkg
-          productbuild --package vst3.pkg --package au.pkg Ascend-Mac-Installer.pkg
+          sh tools/make-installer.sh "$VST3" "$AU" Ascend-Mac-Installer.pkg
 
       - name: Check the Audio Unit loads (auval)
         continue-on-error: true
@@ -77,11 +73,7 @@ jobs:
           cp -R "$VST3" root/vst3/
           cp -R "$AU" root/au/
           lipo -info "$VST3/Contents/MacOS/Ascend"
-          pkgbuild --root root/vst3 --identifier com.ascend.ascend.vst3 \
-            --install-location "/Library/Audio/Plug-Ins/VST3" vst3.pkg
-          pkgbuild --root root/au --identifier com.ascend.ascend.au \
-            --install-location "/Library/Audio/Plug-Ins/Components" au.pkg
-          productbuild --package vst3.pkg --package au.pkg Ascend-Mac-Installer.pkg
+          sh tools/make-installer.sh "$VST3" "$AU" Ascend-Mac-Installer.pkg
 
       - uses: actions/upload-artifact@v4
         with:
